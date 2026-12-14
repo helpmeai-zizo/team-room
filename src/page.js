@@ -214,6 +214,7 @@ font-size:12px;font-weight:700;background:rgba(255,255,255,.05);color:var(--tx2)
 
 /* ── شاشات أوسع ─────────────────────────────────────── */
 @media (min-width:620px){
+  .top{background:#07090e}
   .strip{display:grid;grid-template-columns:1fr 1fr;gap:1px 14px;max-height:none}
   .messages{padding:20px 22px 10px}
   .msg{max-width:74%}
