@@ -414,6 +414,13 @@ async function postBot(env, request) {
     await env.DB.prepare('UPDATE bots SET enabled = ? WHERE id = ?').bind(row.enabled ? 0 : 1, row.id).run();
     return { ok: true, bots: await getBots(env) };
   }
+  if (body.setModel) {
+    const row = all.find((b) => b.id === Number(body.setModel));
+    const model = String(body.model || '').trim().slice(0, 80);
+    if (!row || !model) return { error: 'لازم بوت وموديل' };
+    await env.DB.prepare('UPDATE bots SET model = ? WHERE id = ?').bind(model, row.id).run();
+    return { ok: true, bots: await getBots(env) };
+  }
   if (body.remove) {
     const id = Number(body.remove);
     const row = all.find((b) => b.id === id);
