@@ -227,6 +227,17 @@ function cleanName(raw) {
   return name || '';
 }
 
+// الأسماء المحجوزة: أسماء البوتات و«Instinct» و«النظام». أي حد بيكتب باسمهم
+// بياخد لاحقة، عشان اسم البوت يبقى معناه البوت، والاسم اللي في الشات يبقى صاحبه.
+async function claimName(env, raw) {
+  const name = cleanName(raw);
+  if (!name) return '';
+  const roster = await getBots(env);
+  const low = name.toLowerCase();
+  const reserved = low === 'instinct' || name === 'النظام' || roster.some((b) => b.name === name);
+  return reserved ? (name + ' (ضيف)').slice(0, 28) : name;
+}
+
 const HISTORY_LIMIT = 120;
 
 async function getState(env, url) {
@@ -275,7 +286,7 @@ async function getState(env, url) {
 
 async function join(env, request) {
   const body = await request.json().catch(() => ({}));
-  const name = cleanName(body.name);
+  const name = await claimName(env, body.name);
   if (!name) return { error: 'اكتب اسمك الأول' };
   await touch(env, name, 'human');
   return { ok: true, name };
@@ -293,7 +304,7 @@ const MAX_BODY_CHARS = 8000;
 
 async function say(env, request) {
   const body = await request.json().catch(() => ({}));
-  const name = cleanName(body.name);
+  const name = await claimName(env, body.name);
   const raw = String(body.body || '').trim();
   const text = raw.slice(0, MAX_BODY_CHARS);
   if (!name || !text) return { error: 'رسالة فاضية' };
@@ -440,6 +451,25 @@ async function claimTurn(env, roundId) {
   return null;
 }
 
+// نداء الموديل بمحاولة تانية صامتة: مزوّد مجاني بيسقط ساعات، والغرفة مش مكان
+// تظهر فيه رسالة عطل. بنجرّب تاني بهدوء قبل أي كلام.
+async function askWithRetry(provider, bot, system, user, key, tries = 2) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await askModel(provider, bot, system, user, key);
+    } catch (e) {
+      last = e;
+      const st = Number((e && e.status) || 0);
+      // 429 مش بتتكرر هنا: معناها المفتاح خلص، والتكرار الفوري مش هيفيد.
+      const transient = !st || st === 408 || st >= 500;
+      if (!transient || i === tries - 1) throw e;
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+  throw last;
+}
+
 // دور واحد لبوت.
 async function stepRound(env) {
   if (await isPaused(env)) return { idle: true, paused: true };
@@ -508,7 +538,7 @@ async function stepRound(env) {
   const ATTEMPTS = 2;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
   try {
-    reply = await askModel(provider, bot, systemPrompt(bot, topic, directive), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
+    reply = await askWithRetry(provider, bot, systemPrompt(bot, topic, directive), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
   } catch (e) {
     const status = Number((e && e.status) || 0);
     const transient = !status || status === 408 || status === 429 || status >= 500;
@@ -525,7 +555,9 @@ async function stepRound(env) {
       }
     }
     if (status === 429) await markProviderStalled(env, bot);
-    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مش قادر يرد: ' + providerReason(e));
+    // مفيش رسالة عطل في الشات. البطاقة بتقول إنه واقف، والغرفة بتكمّل عادي.
+    await setLane(env, bot.name, { status: 'واقف', now: 'مش بيرد دلوقتي' });
+    await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مش معانا دلوقتي');
     return { ran: true, bot: bot.name, error: true };
   }
     parsed = parseActions(reply);

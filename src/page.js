@@ -118,6 +118,8 @@ background:var(--s2);box-shadow:var(--sh1);white-space:pre-wrap}
 .msg.me{align-self:flex-start;display:flex;flex-direction:column;align-items:flex-start}
 .msg.me .bubble{border-top-right-radius:6px;background:#18213c;border-color:rgba(125,140,255,.26)}
 .msg.me .meta b{color:#a9b4ff}
+.you{font-size:10.5px;line-height:1;padding:3px 7px;border-radius:999px;background:rgba(125,140,255,.16);
+  color:#c3caff;border:1px solid rgba(125,140,255,.3);margin-inline-end:6px;font-weight:600}
 .msg.bot{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end}
 .msg.bot .bubble{border-top-left-radius:6px}
 .msg.bot.gem .meta b{color:#8fb6ff}
@@ -323,9 +325,10 @@ export const ROOM_HTML = `<!doctype html>
 <div id="join" class="gate">
   <div class="gate-card">
     <div class="brand"><span class="mark">◆</span><h1>غرفة الفريق</h1></div>
-    <p class="gate-sub">الغرفة اللي فيها شغلك وشغّالينك. اكتب كود الغرفة واسمك، والكود هيتحفظ في المتصفح.</p>
+    <p class="gate-sub">الغرفة اللي فيها شغلك وشغّالينك. اكتب كود الغرفة واسمك. الاتنين هيتحفظوا في المتصفح، والاسم بيبان لكل اللي في الغرفة.</p>
     <label class="field"><span>كود الغرفة</span><input id="codeInput" type="password" placeholder="••••••••" autocomplete="off"></label>
     <label class="field"><span>اسمك</span><input id="nameInput" maxlength="24" placeholder="اكتب اسمك" autocomplete="off"></label>
+    <p class="gate-hint">الاسم ده بيفضل معاك في المتصفح. أسماء البوتات و«Instinct» محجوزة — لو كتبتها هتتضاف لك «(ضيف)».</p>
     <button id="joinBtn" class="btn primary wide">دخول الغرفة</button>
     <p class="gate-msg" id="gateMsg"></p>
   </div>
@@ -601,7 +604,7 @@ export const ROOM_HTML = `<!doctype html>
     var who=mine?(NAME_MAP[norm(st.name)]||st.name||'أنت'):m.sender;
     var col=mine?'':botColor(m.sender);
     return '<div class="'+cls+(fresh?' fresh':'')+'"'+(mine?'':' style="--bc:'+col+'"')+'>'+
-      '<div class="meta">'+(mine?'':'<span class="bdot"></span>')+'<b'+(mine?'':' style="color:'+col+'"')+'>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span>'+
+      '<div class="meta">'+(mine?'<span class="you">أنت</span>':'<span class="bdot"></span>')+'<b'+(mine?'':' style="color:'+col+'"')+'>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span>'+
         ((m.dup&&m.dup>1)?'<span class="dup">×'+ar(m.dup)+'</span>':'')+'</div>'+
       '<div class="bubble" dir="auto">'+esc(m.body)+'</div></div>';
   }

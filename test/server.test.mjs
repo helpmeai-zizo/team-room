@@ -105,7 +105,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const before = R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left;
   queueModel('throw');
   await tick(R);
-  check('S5', 'a dead network call does not shorten the round', before, R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left);
+  check('S5', 'a dead network call is retried quietly, and the round still has its turn', before - 1, R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left);
 }
 
 // 6 — older messages are not silently dropped
@@ -265,6 +265,52 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   await R.call('POST', '/api/suggestion', { id });
   check('S21b', 'a suggestion can be dismissed', 0, R.db.q("SELECT id FROM suggestions WHERE status='open'").length);
   check('S21c', 'and it leaves the room state', 0, ((await R.state()).suggestions || []).length);
+}
+
+// 22 — a dropped provider call is retried quietly, and never becomes a warning in the chat
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel('throw', reply.okGemini('تمام، الإضاءة محتاجة نور أدفأ.'));
+  const before = modelCalls.length;
+  await tick(R);
+  check('S22', 'a dead call is retried once before anyone hears about it', before + 2, modelCalls.length);
+  check('S22b', 'and the reply lands', true, R.db.q("SELECT body FROM messages WHERE kind='bot'").some((m) => m.body.includes('الإضاءة')));
+  check('S22c', 'and the chat shows no failure notice', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => /⚠️|مش قادر|المزوّد/.test(m.body)));
+}
+
+// 22d — if it stays down, the turn goes back and nobody hears a warning
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel('throw', 'throw', 'throw', 'throw');
+  await tick(R);
+  check('S22d', 'no warning line reaches the chat', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => /⚠️|مش قادر|المزوّد/.test(m.body)));
+  check('S22e', 'the turn goes back to the round', 4, R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left);
+}
+
+// 22f — with the refunds spent, the card says down and the chat stays calm
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  await R.db.prepare('UPDATE rounds SET refunds = 2 WHERE active = 1').run();
+  queueModel('throw', 'throw', 'throw', 'throw');
+  await tick(R);
+  check('S22f', 'no warning line reaches the chat', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => /⚠️|مش قادر|المزوّد/.test(m.body)));
+  check('S22g', 'the bot card shows it is down', 'واقف', (R.db.q("SELECT name,status FROM lanes").find((l) => l.name === 'جيميناي') || {}).status || 'none');
+  check('S22h', 'and the room says something soft instead', true, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('مش معانا')));
+}
+
+// 23 — nobody can post under a bot's name or under Instinct
+{
+  const R = await makeRoom();
+  const a = await R.call('POST', '/api/say', { name: 'جيميناي', body: 'أنا البوت', client: 'c1' });
+  const row = R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0];
+  check('S23', 'a bot name typed by a human gets a suffix', 'جيميناي (ضيف)', row.sender);
+  await R.call('POST', '/api/say', { name: 'Instinct', body: 'أنا الانستنكت', client: 'c2' });
+  check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  await R.call('POST', '/api/say', { name: 'مازن', body: 'أهلاً', client: 'c3' });
+  check('S23c', 'his own name is not touched', 'مازن', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
 }
 
 // 12 — a cold start does not rewrite the room
