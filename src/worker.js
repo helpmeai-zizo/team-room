@@ -486,9 +486,9 @@ async function stepRound(env) {
   const lastHuman = await env.DB.prepare("SELECT id, body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
   const mentioned = !!lastHuman && aliases.some((a) => String(lastHuman.body || '').toLowerCase().includes(String(a).toLowerCase()));
   const streak = await passStreak(env, bot);
-  // مرّر الدور من غير ما نكلّم الموديل: البوت اتكلم بعد آخر رسالة بشرية، ومحدش ناداه.
-  // pass مش محتاج رحلة كاملة للموديل عشان يتقرر.
-  if (!mentioned && streak < 2 && lastHuman) {
+  // مرّر الدور من غير ما نكلّم الموديل: البوت اتكلم بعد آخر رسالة بشرية خلاص.
+  // ده بيغطي اللي اتسمى بالاسم كمان: اسمه اتقال وهو رد، مش محتاج رد تاني في نفس الجولة.
+  if (streak < 2 && lastHuman) {
     const spoke = await env.DB.prepare("SELECT id FROM messages WHERE kind = 'bot' AND sender = ? AND id > ? LIMIT 1")
       .bind(bot.name, lastHuman.id)
       .first();
