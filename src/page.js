@@ -176,6 +176,7 @@ animation:up .26s var(--e) both;scrollbar-width:thin}
 .panel h2{font-size:15.5px;display:flex;align-items:center;gap:8px}
 .sub{font-size:12px;color:var(--tx2);line-height:1.8;margin:6px 0 14px}
 .sub.tight{margin:0}
+.note{color:#d9a45f}
 .sep{height:1px;background:var(--line);margin:16px 0}
 .row{display:flex;gap:8px;align-items:center;margin-bottom:9px;flex-wrap:wrap}
 .row input{flex:1;min-width:90px;padding:10px 12px;border-radius:11px;border:1px solid var(--line2);
@@ -683,6 +684,7 @@ export const ROOM_HTML = `<!doctype html>
     $('lanePanel').innerHTML='<div class="grab"></div>'+
       '<h2>'+esc(L.name)+' <span class="pill '+k+'">'+(k==='stall'?'ساكت':esc(L.status))+'</span></h2>'+
       '<div class="sub">'+(L.now?esc(L.now):'مفيش تحديث لسه')+(L.now?' · '+ago(L.updated_at):'')+'</div>'+
+      (L.status==='خلص'?'<div class="sub tight note">ده تقرير مكتوب، مش ملف — مفيش حاجة تتفتح منه لسه.</div>':'')+
       '<div class="row"><button class="btn '+(L.stopped?'primary':'ghost')+' sm" data-toggle="'+esc(L.name)+'" data-stop="'+(L.stopped?0:1)+'">'+(L.stopped?'تشغيل المسار':'إيقاف المسار')+'</button></div>'+
       '<div class="row"><input id="laneTask" placeholder="كلّفه بمهمة…"><button class="btn primary sm" data-assign="'+esc(L.name)+'">كلّف</button></div>'+
       (sug.length?sug.map(function(x){ return '<div class="sug"><div class="sug-t"><b style="color:'+botColor(x.bot)+'">مقترح من '+esc(x.bot)+'</b><span class="sug-d">—</span><span>'+esc(x.text)+'</span></div>'+
