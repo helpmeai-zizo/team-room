@@ -374,6 +374,17 @@ async function postBot(env, request) {
     await env.DB.prepare('UPDATE bots SET enabled = ? WHERE id = ?').bind(row.enabled ? 0 : 1, row.id).run();
     return { ok: true, bots: await getBots(env) };
   }
+  if (body.remove) {
+    const id = Number(body.remove);
+    const row = all.find((b) => b.id === id);
+    if (!row) return { error: 'مفيش بوت بالرقم ده' };
+    if (all.length <= 1) return { error: 'لازم يفضل بوت واحد على الأقل في الغرفة' };
+    await env.DB.prepare('DELETE FROM bots WHERE id = ?').bind(id).run();
+    await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+      .bind('الغرفة', 'شيلت البوت ' + row.name, new Date().toISOString())
+      .run();
+    return { ok: true, bots: await getBots(env) };
+  }
   const name = String(body.name || '').trim().slice(0, 24);
   const provider = String(body.provider || '').trim().toLowerCase();
   const model = String(body.model || '').trim().slice(0, 80);

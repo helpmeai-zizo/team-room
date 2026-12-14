@@ -227,7 +227,8 @@ export const ROOM_HTML = `<!doctype html>
       $('rosterCount').textContent = roster.length + ' من ' + (s.maxBots || 4) + ' بوتات';
       $('rosterList').innerHTML = roster.map(function(b){
         return '<div class="rrow"><b>' + esc(b.name) + '</b><span class="rm">' + esc(b.provider) + ' · ' + esc(b.model) + '</span>' +
-               '<button data-bot="' + b.id + '">' + (b.enabled ? 'إيقاف' : 'تشغيل') + '</button></div>';
+               '<button data-bot="' + b.id + '">' + (b.enabled ? 'إيقاف' : 'تشغيل') + '</button>' +
+               '<button data-remove="' + b.id + '" style="color:#ff9b9b">حذف</button></div>';
       }).join('');
       $('rosterNote').textContent = roster.length >= (s.maxBots || 4)
         ? 'الحد ' + (s.maxBots || 4) + ' بوتات على المفتاحين اللي عندنا (جيميناي وجروق). لو عايز أكتر، محتاجين مفتاح جديد.'
@@ -317,6 +318,14 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id === 'tabChat') showTab('chat');
     if(t.dataset && t.dataset.lane && t.dataset.stop !== undefined){
       fetch('/api/lane',{method:'POST',headers:hdr(),body:JSON.stringify({lane:t.dataset.lane, stopped: t.dataset.stop === '1'})}).then(function(){ st.key=''; return load(); });
+    }
+    if(t.dataset && t.dataset.remove){
+      if(confirm('أشيل البوت ده من الغرفة؟')){
+        fetch('/api/bots',{method:'POST',headers:hdr(),body:JSON.stringify({remove: Number(t.dataset.remove)})}).then(function(r){ return r.json(); }).then(function(j){
+          if(j && j.error){ $('rosterNote').textContent = '⚠️ ' + j.error; return; }
+          st.key=''; load();
+        });
+      }
     }
     if(t.dataset && t.dataset.bot){
       fetch('/api/bots',{method:'POST',headers:hdr(),body:JSON.stringify({toggle: Number(t.dataset.bot)})}).then(function(){ st.key=''; return load(); });
