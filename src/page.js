@@ -263,7 +263,7 @@ background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:
 .stall{display:flex;align-items:center;gap:6px;padding:4px 7px 8px;flex-wrap:wrap}
 .stall-tx{font-size:11.5px;color:#e0a75a;line-height:1.7;flex:1;min-width:140px}
 .stall-tx b{font-weight:600;color:#f8c87c}
-.stall .btn{min-height:36px}
+
 .rail-dots{display:flex;gap:4px;align-items:center;flex:0 0 auto}
 .rail-dots i{width:6px;height:6px;border-radius:50%;background:var(--id);display:block}
 .rail-dots i.more{width:auto;height:auto;background:none;font-style:normal;font-size:9.5px;color:var(--tx3);line-height:1}
