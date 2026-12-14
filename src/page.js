@@ -79,8 +79,10 @@ export const ROOM_HTML = `<!doctype html>
   <div class="card">
     <h1>غرفة الفريق</h1>
     <p>اكتب اسمك وادخل. مفيش كلمة سر ومفيش تسجيل — الاسم هو هويتك في الغرفة.</p>
+    <input id="codeInput" type="password" placeholder="كود الغرفة" autocomplete="off">
     <input id="nameInput" maxlength="24" placeholder="اسمك" autocomplete="off">
     <button id="joinBtn">دخول الغرفة</button>
+    <p class="hint" id="gateMsg"></p>
     <p class="hint">جوه الغرفة بوتان: جيميناي وجروق. اكتب رسالة، وهم هيتكلموا مع بعض ويقسّموا المهام، وانت القائد.</p>
   </div>
 </div>
@@ -114,19 +116,36 @@ export const ROOM_HTML = `<!doctype html>
 
 <script>
 (function(){
-  var st = { name: localStorage.getItem('room_name') || '', pending: 0, busy: false, lastKey: '' };
+  var st = { name: localStorage.getItem('room_name') || '', code: localStorage.getItem('room_code') || '',
+             client: localStorage.getItem('room_client') || '', pending: 0, busy: false, lastKey: '' };
+  if(!st.client){
+    st.client = 'c' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    localStorage.setItem('room_client', st.client);
+  }
+  function hdr(){ return {'content-type':'application/json', 'x-room-code': st.code, 'x-client': st.client}; }
+  function gate(msg){
+    $('join').classList.remove('hidden'); $('app').classList.add('hidden');
+    $('gateMsg').textContent = msg || '';
+  }
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function time(iso){ try { return new Date(iso).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}); } catch(e){ return ''; } }
 
   function join(){
     var n = $('nameInput').value.trim();
+    var c = $('codeInput').value.trim() || st.code;
+    if(!c){ $('gateMsg').textContent = 'اكتب كود الغرفة الأول'; $('codeInput').focus(); return; }
     if(!n){ $('nameInput').focus(); return; }
-    fetch('/api/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:n})})
+    st.code = c;
+    fetch('/api/join',{method:'POST',headers:hdr(),body:JSON.stringify({name:n, client:st.client})})
       .then(function(r){ return r.json(); })
       .then(function(j){
-        if(j.error){ alert(j.error); return; }
-        st.name = j.name; localStorage.setItem('room_name', j.name);
+        if(j.error === 'code'){ $('gateMsg').textContent = 'كود الغرفة غلط'; return; }
+        if(j.error){ $('gateMsg').textContent = j.error; return; }
+        st.name = j.name;
+        localStorage.setItem('room_name', j.name);
+        localStorage.setItem('room_code', st.code);
+        $('gateMsg').textContent = '';
         $('join').classList.add('hidden'); $('app').classList.remove('hidden');
         load();
       });
@@ -168,7 +187,11 @@ export const ROOM_HTML = `<!doctype html>
 
   function load(){
     var q = st.name ? ('?name=' + encodeURIComponent(st.name)) : '';
-    return fetch('/api/state' + q).then(function(r){ return r.json(); }).then(function(j){
+    return fetch('/api/state' + q, {headers: hdr()}).then(function(r){
+      if(r.status === 401){ gate('اكتب كود الغرفة علشان تدخل'); return null; }
+      return r.json();
+    }).then(function(j){
+      if(!j) return null;
       $('conn').classList.add('on');
       render(j);
       if(j.pending > 0 && !st.busy) tickLoop();
@@ -182,7 +205,7 @@ export const ROOM_HTML = `<!doctype html>
     function step(){
       if(st.pending <= 0 || n >= 8){ st.busy = false; return; }
       n++;
-      fetch('/api/tick',{method:'POST'}).then(function(r){ return r.json(); }).then(function(j){
+      fetch('/api/tick',{method:'POST',headers:hdr()}).then(function(r){ return r.json(); }).then(function(j){
         return load().then(function(){
           if(j.idle || j.error){ st.busy = false; return; }
           setTimeout(step, 300);
@@ -196,15 +219,19 @@ export const ROOM_HTML = `<!doctype html>
     var t = $('input').value.trim();
     if(!t || !st.name) return;
     $('input').value = ''; $('input').style.height = 'auto';
-    fetch('/api/say',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:st.name, body:t})})
-      .then(function(){ return load(); }).then(function(){ setTimeout(load, 1200); });
+    fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:t, client:st.client})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if(j && j.error){ $('typing').textContent = j.message || 'مش قادر أبعت دلوقتي'; return load(); }
+        return load().then(function(){ setTimeout(load, 1200); });
+      });
   }
 
   function addTask(){
     var t = $('taskInput').value.trim();
     if(!t) return;
     $('taskInput').value = '';
-    fetch('/api/task',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:t})})
+    fetch('/api/task',{method:'POST',headers:hdr(),body:JSON.stringify({title:t})})
       .then(function(){ load(); });
   }
 
@@ -215,7 +242,7 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id === 'taskBtn') addTask();
     if(t.dataset && t.dataset.mention){ $('input').value = t.dataset.mention + $('input').value; $('input').focus(); }
     if(t.dataset && t.dataset.id && t.classList.contains('st')){
-      fetch('/api/task/status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:Number(t.dataset.id), status:t.dataset.next})})
+      fetch('/api/task/status',{method:'POST',headers:hdr(),body:JSON.stringify({id:Number(t.dataset.id), status:t.dataset.next})})
         .then(function(){ st.lastKey=''; load(); });
     }
     if(t.id === 'boardToggle'){ var l = $('taskList'); l.style.display = (l.style.display === 'none' ? 'flex' : 'none'); }
@@ -225,7 +252,7 @@ export const ROOM_HTML = `<!doctype html>
   $('input').addEventListener('input', function(e){ e.target.style.height='auto'; e.target.style.height = Math.min(e.target.scrollHeight,120) + 'px'; });
   $('taskInput').addEventListener('keydown', function(e){ if(e.key === 'Enter') addTask(); });
 
-  if(st.name){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
+  if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
   load(); setInterval(load, 2500);
 })();
 </script>

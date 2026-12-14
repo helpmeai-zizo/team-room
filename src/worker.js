@@ -29,6 +29,7 @@ async function ensureSchema(env) {
       'CREATE TABLE IF NOT EXISTS rounds (id INTEGER PRIMARY KEY AUTOINCREMENT, turns_left INTEGER NOT NULL, turn_no INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)'
     ),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
   ]);
   schemaReady = true;
 }
@@ -56,6 +57,15 @@ async function touch(env, name, kind) {
     .bind(name, kind, Date.now())
     .run();
 }
+
+// كود الغرفة: حاجة واحدة مشتركة، بتتحقق على السيرفر قبل أي رسالة أو نداء موديل.
+function codeOk(env, request) {
+  const given = String(request.headers.get('x-room-code') || '').trim();
+  const expected = String(env.ROOM_CODE || '').trim();
+  return !!expected && given === expected;
+}
+
+const MAX_ROUNDS_PER_HOUR = 10;
 
 function cleanName(raw) {
   const name = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 24);
@@ -109,6 +119,13 @@ async function say(env, request) {
   const text = String(body.body || '').trim().slice(0, 2000);
   if (!name || !text) return { error: 'رسالة فاضية' };
   await touch(env, name, 'human');
+  const client = String(body.client || '').trim().slice(0, 64) || 'anon';
+  const since = Date.now() - 3600000;
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM rate WHERE client = ? AND ts > ?').bind(client, since).first();
+  if (used && used.n >= MAX_ROUNDS_PER_HOUR) {
+    return { error: 'limit', message: 'وصلت حد ١٠ جولات في الساعة. استنى شويّة وكمّل.' };
+  }
+  await env.DB.prepare('INSERT INTO rate (client, ts) VALUES (?, ?)').bind(client, Date.now()).run();
   const id = await addMessage(env, name, 'human', text);
   // جولة جديدة: البوتات ترد بعد كل رسالة بشرية
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
@@ -223,6 +240,10 @@ export default {
       if (request.method === 'GET' && p === '/api/health') {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
+      }
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status'];
+      if (guarded.includes(p) && !codeOk(env, request)) {
+        return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
       if (request.method === 'GET' && p === '/api/state') return json(await getState(env, url));
       if (request.method === 'POST' && p === '/api/join') return json(await join(env, request));
