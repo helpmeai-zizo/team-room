@@ -310,7 +310,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   await R.call('POST', '/api/say', { name: 'Instinct', body: 'أنا الانستنكت', client: 'c2' });
   check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
   await R.call('POST', '/api/say', { name: 'مازن', body: 'أهلاً', client: 'c3' });
-  check('S23c', 'his own name is not touched', 'مازن', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  check('S23c', 'his own name is one identity', 'مازن عمر', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
 }
 
 // 12 — a cold start does not rewrite the room

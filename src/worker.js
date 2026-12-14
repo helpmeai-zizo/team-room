@@ -230,8 +230,12 @@ function cleanName(raw) {
 
 // الأسماء المحجوزة: أسماء البوتات و«Instinct» و«النظام». أي حد بيكتب باسمهم
 // بياخد لاحقة، عشان اسم البوت يبقى معناه البوت، والاسم اللي في الشات يبقى صاحبه.
+// اسم واحد لصاحبه: لو كتب اسم من أسمائه القديمة، بيرجع للاسم المعتمد.
+const NAME_ALIASES = { mazen: 'مازن عمر', 'مازن': 'مازن عمر', 'مازن عمر': 'مازن عمر' };
+
 async function claimName(env, raw) {
-  const name = cleanName(raw);
+  const cleaned = cleanName(raw);
+  const name = NAME_ALIASES[cleaned.toLowerCase()] || NAME_ALIASES[cleaned] || cleaned;
   if (!name) return '';
   const roster = await getBots(env);
   const low = name.toLowerCase();

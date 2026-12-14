@@ -422,7 +422,7 @@ export const ROOM_HTML = `<!doctype html>
   var CLS={'شغال':'work','مستني':'wait','خلص':'done','واقف':'stop'};
   var DOT={work:'#6aa8ff',done:'#37d99b',wait:'#586479',stop:'#f0736f',stall:'#f0b45c'};
   var PASS_RE=/مرّر الدور/;
-  var NAME_MAP={mazen:'مازن',zizo:'زيزو'};
+  var NAME_MAP={mazen:'مازن عمر',zizo:'زيزو'};
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function hdr(){ var o={'content-type':'application/json','x-room-code':st.code,'x-client':st.client};
@@ -463,9 +463,8 @@ export const ROOM_HTML = `<!doctype html>
     }
     work.sort(function(a,b){ return (b.updated_at||0)-(a.updated_at||0); });
     var top=work[0], txt=String(top.now||'').replace(/\\s+/g,' ').trim();
-    if(txt.length>64){ var cut=txt.slice(0,64); var sp=cut.lastIndexOf(' '); txt=(sp>28?cut.slice(0,sp):cut).trim()+'…'; }
-    var rest=work.length-1;
-    return top.name+(txt?' · '+txt:'')+(rest>0?' · +'+ar(rest)+' شغالين':'');
+    if(txt.length>52){ var cut=txt.slice(0,52); var sp=cut.lastIndexOf(' '); txt=(sp>24?cut.slice(0,sp):cut).trim()+'…'; }
+    return top.name+(txt?' · '+txt:'');
   }
 
   function renderTopic(s){
