@@ -4,7 +4,8 @@
 **جيميناي** (Google Gemini) و**جروق** (Groq). البوتان يتكلموا مع بعض، يقسّموا المهام على لوحة مشتركة،
 ويشتغلوا حتى لو القائد مش موجود. المفاتيح كلها على السيرفر ومش بتوصل للمتصفح أبدًا.
 
-- الرابط المباشر: (هيتحط بعد النشر)
+- الرابط المباشر: https://team-room.mazenomar1973.workers.dev
+- صفحة الإدارة: https://team-room.mazenomar1973.workers.dev/admin (كود الإدارة في خزنة Instinct)
 - الكود: https://github.com/helpmeai-zizo/team-room
 
 ## إزاي بتشتغل
@@ -45,7 +46,13 @@ npx wrangler dev
 ```bash
 npx wrangler d1 create team-room   # مرة واحدة، وحط الـid في wrangler.toml
 npx wrangler deploy
+npx wrangler secret put GROQ_API_KEY     # مفتاح Groq
+npx wrangler secret put GEMINI_API_KEY   # مفتاح Gemini
+npx wrangler secret put ADMIN_CODE       # كود صفحة الإدارة
 ```
+
+النسخة المنشورة حاليًا: Worker اسمه `team-room` على حساب Cloudflare (اتعمل بحساب GitHub بتاع المشروع)،
+قاعدة D1 اسمها `team-room`، والرابط `team-room.mazenomar1973.workers.dev`.
 
 ## حدود النسخة المجانية
 
