@@ -247,6 +247,20 @@ async function say(env, request) {
   return { ok: true, id };
 }
 
+// البوت لو رجّع نفس كلامه السابق تقريبًا، الرسالة بتتشال والدور يمر.
+function normBody(s) {
+  return String(s || '').toLowerCase().replace(/[\u064B-\u0652]/g, '').replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+function nearSame(a, b) {
+  const A = normBody(a), B = normBody(b);
+  if (!A || !B) return false;
+  if (A === B) return true;
+  const ta = new Set(A.split(' ')), tb = new Set(B.split(' '));
+  let inter = 0;
+  ta.forEach((t) => { if (tb.has(t)) inter++; });
+  return inter / Math.min(ta.size, tb.size) >= 0.8;
+}
+
 // أخطاء المزوّدين بتتحول لكلام مفهوم من غير أي تفاصيل داخلية أو أجزاء من مفاتيح.
 function safeErr(raw) {
   const s = String(raw || '');
@@ -308,6 +322,13 @@ async function stepRound(env) {
     return { ran: true, bot: bot.name, error: true };
   }
   const { body, tasks: newTasks, dones } = parseActions(reply);
+  if (body) {
+    const prev = await env.DB.prepare("SELECT body FROM messages WHERE sender = ? AND kind = 'bot' ORDER BY id DESC LIMIT 1").bind(bot.name).first();
+    if (prev && nearSame(prev.body, body)) {
+      await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
+      return { ran: true, bot: bot.name, pass: true, dup: true };
+    }
+  }
   if (!body || /^PASS$/i.test(body)) {
     await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
     return { ran: true, bot: bot.name, pass: true };

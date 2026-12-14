@@ -320,14 +320,6 @@ export const ROOM_HTML = `<!doctype html>
   </main>
   <div class="typing" id="typing"></div>
   <footer class="composer-wrap">
-    <div class="ask hidden" id="ask">
-      <span class="ask-tx" id="askTx"></span>
-      <button class="x" id="askClose" aria-label="إخفاء">×</button>
-      <div class="ask-btns">
-        <button class="btn primary sm" data-answer="كمّل">كمّل</button>
-        <button class="btn ghost sm" data-answer="استنى">استنى</button>
-      </div>
-    </div>
     <div class="composer">
       <textarea id="input" rows="1" placeholder="اكتب رسالتك…" aria-label="رسالتك"></textarea>
       <button id="send" class="btn primary" disabled>إرسال</button>
@@ -477,18 +469,6 @@ export const ROOM_HTML = `<!doctype html>
     el.innerHTML='';
   }
 
-  function updateAsk(s){
-    var el=$('ask'), tx=$('askTx'), cand=null;
-    (s.lanes||[]).forEach(function(L){ if(!L.stopped && String(L.now||'').indexOf('؟')>-1) cand=L; });
-    if(!cand){ el.classList.add('hidden'); return; }
-    var sig=cand.name+'|'+cand.now;
-    if(st.dismissed===sig){ el.classList.add('hidden'); return; }
-    el.dataset.lane=cand.name; el.dataset.sig=sig;
-    tx.innerHTML='<b>'+esc(cand.name)+'</b> بتسأل: '+esc(cand.now);
-    el.dataset.full='1';
-    el.classList.remove('hidden');
-  }
-
   function render(s){
     st.data=s; st.paused=!!s.paused; st.pending=s.pending||0;
     $('strip').innerHTML=strip(s);
@@ -501,7 +481,7 @@ export const ROOM_HTML = `<!doctype html>
     p.className='btn sm '+(s.paused?'on':'ghost');
     p.textContent=s.paused?'تشغيل':'إيقاف';
     p.setAttribute('aria-pressed', s.paused?'true':'false');
-    typing(); updateAsk(s);
+    typing();
     if(st.lane && !busyTyping()) openLane(st.lane, true);
   }
 
@@ -643,11 +623,7 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='gearBtn'){ $('settingsSheet').classList.remove('hidden'); if(st.data) renderSettings(st.data); return; }
     if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
     if(t.id==='closeLane'){ st.lane=''; $('laneSheet').classList.add('hidden'); return; }
-    if(t.id==='askClose'){ var a=$('ask'); st.dismissed=a.dataset.sig||''; a.classList.add('hidden'); return; }
     var op=t.closest('[data-open]'); if(op) return openLane(op.getAttribute('data-open'));
-    var an=t.closest('[data-answer]');
-    if(an){ var lane=$('ask').dataset.lane||''; st.dismissed=$('ask').dataset.sig||'';
-      $('ask').classList.add('hidden'); return say((lane?lane+': ':'')+an.getAttribute('data-answer')); }
     var tg=t.closest('[data-toggle]'); if(tg) return post('/api/lane',{lane:tg.getAttribute('data-toggle'), stopped: tg.getAttribute('data-stop')==='1'});
     var as=t.closest('[data-assign]');
     if(as){ var v=$('laneTask')?$('laneTask').value.trim():''; if(v) return post('/api/assign',{lane:as.getAttribute('data-assign'), text:v}); return; }
