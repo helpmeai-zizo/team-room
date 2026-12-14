@@ -76,6 +76,8 @@ async function getState(env, url) {
   const online = pres.results
     .filter((r) => now - r.last_seen < 90000)
     .map((r) => ({ name: r.name, kind: r.kind }));
+  // البوتات دايمًا موجودة في الغرفة
+  for (const b of BOTS) if (!online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
   return {
     messages: msgs.results.reverse(),
     tasks: tasks.results,

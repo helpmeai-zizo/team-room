@@ -26,7 +26,7 @@ header{display:flex;flex-direction:column;gap:8px;padding:12px 14px 8px;border-b
 .board{border-bottom:1px solid var(--line);background:rgba(18,26,51,.6);padding:8px 14px}
 .board-toggle{background:none;border:0;color:var(--text);font-size:14px;font-weight:600;padding:4px 0;cursor:pointer}
 .board-toggle span{background:var(--accent);color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;margin-inline-start:4px}
-.tasklist{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:32vh;overflow:auto}
+.tasklist{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:24vh;overflow:auto}
 .task{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px}
 .task .t{flex:1;line-height:1.5}
 .task .who{color:var(--muted);font-size:11px;white-space:nowrap}
