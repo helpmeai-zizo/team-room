@@ -350,6 +350,9 @@ async function passStreak(env, bot) {
   return n;
 }
 
+// البوت ممنوع يدّعي إنه بيشتغل: المسارات هي اللي بتشتغل. لو ادّعى، الرد يترفض.
+const CLAIM_RE = /(هبدأ|هبدأ|شغال دلوقتي|هخلص|بيخلص|بدأ الشغل|بدأت الشغل|هبعتلك|هبعت لك|قرب يخلص|هيكون جاهز|جاهز خلال|هيخلص|بتنفّذ|بشتغل عليه)/;
+
 // سبب مختصر للمزوّد: ممنوع نص الرد الخام يوصل للغرفة (ممكن يكون فيه حتة من المفتاح).
 function providerReason(e) {
   const status = Number((e && e.status) || 0);
@@ -445,7 +448,8 @@ async function stepRound(env) {
 
   let reply = '';
   let parsed = { body: '', tasks: [], dones: [] };
-  for (let attempt = 0; attempt < (mustSpeak ? 2 : 1); attempt++) {
+  const ATTEMPTS = 2;
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
   try {
     reply = await askModel(provider, bot, systemPrompt(bot, topic, directive), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
   } catch (e) {
@@ -468,11 +472,20 @@ async function stepRound(env) {
     return { ran: true, bot: bot.name, error: true };
   }
     parsed = parseActions(reply);
-    if (parsed.body && !/^PASS$/i.test(parsed.body)) break;
-    if (!mustSpeak) break;
-    directive = 'لسه مطلوب منك تتكلم. اكتب ردك دلوقتي في جملة واحدة عن: ' + topic + '. ممنوع تكتب PASS.';
+    const text = String(parsed.body || '');
+    const isPass = !text || /^PASS$/i.test(text);
+    const claim = text.match(CLAIM_RE);
+    if (!isPass && !claim) break;
+    if (attempt === ATTEMPTS - 1) break;
+    if (claim) directive = 'الجملة دي ممنوعة تمامًا: «' + claim[0] + '». أنت مش بتنفّذ الشغل وممنوع تدّعي إنك بدأت أو شغال أو هتخلص. أعد صياغة ردك: قول مين يعمل إيه وسيبه لمازن يكلّفه.';
+    else if (mustSpeak) directive = 'لسه مطلوب منك تتكلم. اكتب ردك دلوقتي في جملة واحدة عن: ' + topic + '. ممنوع تكتب PASS.';
+    else break;
   }
   await clearProviderStalled(env, bot);
+  if (parsed.body && CLAIM_RE.test(String(parsed.body))) {
+    await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
+    return { ran: true, bot: bot.name, pass: true, claim: true };
+  }
   const body = parsed.body, newTasks = parsed.tasks, dones = parsed.dones;
   if (parsed.suggests && parsed.suggests.length) {
     const sg = parsed.suggests[0];
