@@ -28,7 +28,7 @@ header{display:flex;flex-direction:column;gap:8px;padding:12px 14px 8px;border-b
 .board-toggle span{background:var(--accent);color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;margin-inline-start:4px}
 .tasklist{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:24vh;overflow:auto}
 .task{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px}
-.task .t{flex:1;min-width:0;line-height:1.5}
+.task .t{flex:1;min-width:0;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .task .who{color:var(--muted);font-size:11px;white-space:nowrap}
 .task .st{flex:0 0 auto;border:0;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer}
 .st.open{background:#2a3560;color:#c9d6ff}
