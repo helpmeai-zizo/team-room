@@ -140,9 +140,20 @@ function codeOk(env, request) {
 }
 
 // القائد بيوقف الجولة بكلمة. الكلمة تغلب قاعدة الأربع رسائل.
-const STOP_RE = /(^|[^\p{L}])(stop|enough)([^\p{L}]|$)|وقف|بلاش|اسكت|كفاية|خلاص/i;
+// كلمة الوقف لازم تكون وقف فعلًا: الكلمة لوحدها أو مع كلمتين بالكتير.
+// «خلاص» جوه جملة عادية مش أمر وقف.
+const STOP_WORDS = ['stop', 'enough', 'وقف', 'بلاش', 'اسكت', 'كفاية', 'خلاص'];
 function isStop(text) {
-  return STOP_RE.test(String(text || ''));
+  const t = String(text || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u0652]/g, '')
+    .replace(/[^\p{L}\p{N} ]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t) return false;
+  const words = t.split(' ');
+  if (!STOP_WORDS.includes(words[0])) return false;
+  return words.length <= 3;
 }
 
 function normTitle(s) {
@@ -509,23 +520,23 @@ async function stepRound(env) {
   }
   await addMessage(env, bot.name, 'bot', body);
   const now = new Date().toISOString();
-  const openTasks = await env.DB.prepare("SELECT title FROM tasks WHERE status != 'done'").all();
-  for (const title of newTasks.slice(0, 2)) {
-    const clean = title.slice(0, 200);
-    if (openTasks.results.some((t) => similarTitle(t.title, clean))) continue;
-    await env.DB.prepare('INSERT INTO tasks (title, assignee, status, created_at, updated_at) VALUES (?, ?, \'open\', ?, ?)')
-      .bind(clean, bot.name, now, now)
-      .run();
-    openTasks.results.push({ title: clean });
-  }
+  // البوت مش بيكتب في اللوحة: لا بيخلق مهمة ولا بيقفلها. اللي عنده يبقى اقتراح
+  // على المسار، ومازن هو اللي بي كلّفه. لوحة فيها شغل مش حقيقي أسوأ من لوحة فاضية.
   if (newTasks.length) {
-    await setLane(env, bot.name, { status: 'شغال', now: newTasks[0].slice(0, 200), stopped: false });
-    await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
-      .bind(bot.name, 'أخد مهمة: ' + newTasks[0].slice(0, 200), now)
-      .run();
-  }
-  for (const id of dones.slice(0, 5)) {
-    await env.DB.prepare("UPDATE tasks SET status = 'done', updated_at = ? WHERE id = ?").bind(now, id).run();
+    const laneRows = await env.DB.prepare('SELECT name FROM lanes').all();
+    const names = laneRows.results.map((l) => l.name);
+    for (const title of newTasks.slice(0, 2)) {
+      const clean = title.slice(0, 200);
+      const norm = (x) => String(x || '').replace(/[\u064B-\u0652]/g, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+      const lane = names.find((n) => {
+        const a = norm(n), b = norm(clean);
+        return a && (b.includes(a) || b.includes(a.replace(/^ال/, '')));
+      }) || '';
+      if (!lane) continue;
+      await env.DB.prepare("INSERT INTO suggestions (lane, bot, text, created_at) VALUES (?, ?, ?, ?)")
+        .bind(lane, bot.name, clean, now)
+        .run();
+    }
   }
   return { ran: true, bot: bot.name };
 }

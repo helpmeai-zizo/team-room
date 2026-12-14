@@ -179,6 +179,55 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S11b', 'and says so in the room', true, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('وقفت البوتات')));
 }
 
+// 11c — a stop word inside an ordinary sentence is not a stop command
+{
+  const R = await makeRoom();
+  await say(R, 'ابدأ');
+  const res = await say(R, 'أنا خلاص تعبت من الإضاءة دي، محتاج حد يظبطها');
+  check('S11c', 'خلاص mid-sentence does not stop the round', undefined, res.json.stopped);
+  check('S11d', 'and no system line says the bots were stopped', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('وقفت البوتات')));
+  check('S11e', 'and the round is still alive', 1, R.db.q('SELECT id FROM rounds WHERE active=1').length);
+}
+
+// 11f — the word alone still stops
+{
+  const R = await makeRoom();
+  await say(R, 'ابدأ');
+  const res = await say(R, 'كفاية');
+  check('S11f', 'كفاية alone stops the round', true, res.json.stopped === true);
+}
+
+// 11g — «كفاية» in passing is not a stop
+{
+  const R = await makeRoom();
+  await say(R, 'ابدأ');
+  const res = await say(R, 'كفاية كلام عن الرندر، خلينا في الإضاءة');
+  check('S11g', 'كفاية leading a longer sentence does not stop', undefined, res.json.stopped);
+}
+
+// 18 — a bot cannot put work on the board
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel(reply.okGemini('تمام، الإضاءة محتاجة نور أدفأ.\nTASK: تعديل إضاءة الفصل'));
+  await tick(R);
+  check('S18', 'a bot TASK line creates no board task', 0, R.db.q('SELECT id FROM tasks').length);
+  check('S18b', 'the TASK line never shows as chat text', false, R.db.q("SELECT body FROM messages WHERE kind='bot'").some((m) => /TASK/i.test(m.body)));
+  const sug = R.db.q('SELECT lane, bot, text FROM suggestions');
+  check('S18c', 'what it wanted is a suggestion on the lane, not a task', 'الإضاءة', sug.length ? sug[0].lane : 'none');
+}
+
+// 18d — a bot cannot close a task either
+{
+  const R = await makeRoom();
+  const now = new Date().toISOString();
+  await R.db.prepare("INSERT INTO tasks (title, assignee, status, created_at, updated_at) VALUES ('ظبط الإضاءة','Mazen','open',?,?)").bind(now, now).run();
+  await seedRound(R, 4);
+  queueModel(reply.okGemini('خلصت الإضاءة.\nDONE: 1'));
+  await tick(R);
+  check('S18d', 'a bot DONE line does not close his task', 'open', R.db.q('SELECT status FROM tasks WHERE id=1')[0].status);
+}
+
 // 12 — a cold start does not rewrite the room
 {
   const R = await makeRoom();
