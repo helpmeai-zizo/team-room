@@ -20,6 +20,7 @@ export const BOTS = [
     provider: 'nvidia',
     model: 'nvidia/nemotron-3-ultra-550b-a55b',
     fallback: 'z-ai/glm-5.3-flash',
+    timeoutMs: 30000,
     aliases: ['nvidia', 'نيمو', 'نيفيديا', 'نمرو'],
   },
 ];
@@ -92,7 +93,9 @@ export class ProviderError extends Error {
 
 export async function askModel(provider, bot, system, user, key) {
   if (!key) throw new ProviderError(401);
-  const timeout = AbortSignal.timeout(15000);
+  const spec = BOTS.find((b) => b.name === bot.name) || {};
+  // نيمو (NVIDIA) بيرد في ١٤-١٥ ثانية على برومبت الغرفة كامل، فالمهلة الافتراضية بتقطعه.
+  const timeout = AbortSignal.timeout(bot.timeoutMs || spec.timeoutMs || 15000);
   const base = String(provider.base_url || '').replace(/\/$/, '');
   if (provider.style === 'gemini') {
     const url = base + '/models/' + bot.model + ':generateContent?key=' + encodeURIComponent(key);
@@ -132,7 +135,7 @@ export async function askModel(provider, bot, system, user, key) {
     return { ok: r.ok, status: r.status, j };
   };
   let res = await post(bot.model);
-  const fallback = bot.fallback || (BOTS.find((b) => b.name === bot.name) || {}).fallback;
+  const fallback = bot.fallback || spec.fallback;
   if (!res.ok && res.status === 429 && fallback) res = await post(fallback);
   if (!res.ok) throw new ProviderError(res.status);
   // المحتوى فقط. reasoning_content لا يُعرض أبدًا.

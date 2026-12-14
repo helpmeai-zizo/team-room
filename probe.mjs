@@ -8,7 +8,7 @@ const bot = BOTS.find((b) => b.id === 'nvidia');
 const sys = systemPrompt(bot, st.topic, '');
 const usr = userPrompt(bot, (st.messages || []).slice(-20), st.tasks || [], st.lanes || []);
 console.log('prompt chars', sys.length, usr.length);
-for (let i = 0; i < 3; i++) {
+for (let i = 0; i < 1; i++) {
   const t0 = Date.now();
   const r = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
     method: 'POST',
