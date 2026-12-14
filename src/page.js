@@ -38,11 +38,11 @@ transition:transform .12s var(--e),background var(--d) var(--e),border-color var
 .btn.ghost{background:rgba(255,255,255,.035);border-color:var(--line);color:var(--tx2)}
 .btn.ghost:hover{background:rgba(255,255,255,.07);color:var(--tx)}
 .btn.danger{background:rgba(240,115,111,.09);border-color:rgba(240,115,111,.28);color:#ff9d99}
-.btn.sm{font-size:12.5px;padding:8px 12px;border-radius:10px}
+.btn.sm{font-size:12.5px;padding:10px 13px;border-radius:10px;min-height:44px}
 .btn.wide{width:100%;padding:12px;font-size:15px;border-radius:13px}
 .btn.on{background:rgba(240,180,92,.13);border-color:rgba(240,180,92,.38);color:#f8c87c}
 .btn:disabled{opacity:.4;cursor:default}
-.icon-btn{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);
+.icon-btn{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);
 background:rgba(255,255,255,.03);color:var(--tx2);font-size:15px;display:grid;place-items:center;cursor:pointer;
 transition:background var(--d) var(--e),color var(--d) var(--e)}
 .icon-btn:hover{background:rgba(255,255,255,.07);color:var(--tx)}
@@ -92,7 +92,7 @@ transition:background var(--d) var(--e)}
 .ld{width:8px;height:8px;border-radius:50%;background:var(--id);transition:background var(--d) var(--e)}
 .ln{font-size:12.5px;font-weight:600;color:var(--tx);white-space:nowrap;line-height:1.6}
 .lw{font-size:12px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.6}
-.la{font-size:10.5px;color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.la{font-size:11px;color:#8b96ab;white-space:nowrap;font-variant-numeric:tabular-nums}
 .lrow.work .ld{background:var(--wk);box-shadow:0 0 0 3px rgba(106,168,255,.13);animation:breathe 3.2s var(--e) infinite}
 .lrow.done .ld{background:var(--ok)}
 .lrow.stop .ld{background:var(--bd)}
@@ -178,8 +178,10 @@ animation:up .26s var(--e) both;scrollbar-width:thin}
 background:var(--s2);color:var(--tx);font-size:14px;font-family:var(--f);outline:none}
 .row input::placeholder{color:var(--tx3)}
 .row input:focus{border-color:rgba(125,140,255,.5)}
-.row select{padding:10px;border-radius:11px;border:1px solid var(--line2);background:var(--s2);
-color:var(--tx);font-size:13px;font-family:var(--f);outline:none}
+.row select{padding:10px 12px;border-radius:11px;border:1px solid var(--line2);background:var(--s2);
+color:var(--tx);font-size:13px;font-family:var(--f);outline:none;appearance:none;-webkit-appearance:none;
+padding-inline-end:30px;background-image:linear-gradient(45deg,transparent 50%,#8b96ab 50%),linear-gradient(135deg,#8b96ab 50%,transparent 50%);
+background-position:calc(0% + 14px) 18px,calc(0% + 19px) 18px;background-size:5px 5px,5px 5px;background-repeat:no-repeat;min-height:44px}
 .pill{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;
 border:1px solid transparent}
 .pill.work{background:rgba(106,168,255,.12);color:#9cc7ff;border-color:rgba(106,168,255,.22)}
@@ -247,6 +249,21 @@ color:inherit;font-family:inherit;cursor:pointer;border-radius:10px;text-align:s
 transition:background var(--d) var(--e)}
 .rail:hover{background:rgba(255,255,255,.035)}
 .rail:active{background:rgba(255,255,255,.06)}
+.topic{display:flex;align-items:center;gap:8px;padding:6px 7px;min-height:36px}
+.topic-k{font-size:10.5px;font-weight:600;letter-spacing:.04em;color:var(--tx3);flex:0 0 auto}
+.topic-tx{flex:1;min-width:0;text-align:start;background:none;border:0;font-family:inherit;
+font-size:12.5px;font-weight:500;color:var(--tx);cursor:pointer;white-space:nowrap;overflow:hidden;
+text-overflow:ellipsis;padding:4px 0;border-radius:8px}
+.topic-tx:hover{color:#fff}
+.topic input{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid rgba(125,140,255,.5);
+background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:none}
+.icon-btn.xs{width:28px;height:28px;font-size:12px;flex:0 0 auto;border:0;background:transparent;color:var(--tx3)}
+.icon-btn.xs:hover{background:rgba(255,255,255,.06);color:var(--tx)}
+.topic-k{font-size:10px}
+.stall{display:flex;align-items:center;gap:6px;padding:4px 7px 8px;flex-wrap:wrap}
+.stall-tx{font-size:11.5px;color:#e0a75a;line-height:1.7;flex:1;min-width:140px}
+.stall-tx b{font-weight:600;color:#f8c87c}
+.stall .btn{min-height:36px}
 .rail-dots{display:flex;gap:4px;align-items:center;flex:0 0 auto}
 .rail-dots i{width:6px;height:6px;border-radius:50%;background:var(--id);display:block}
 .rail-dots i.more{width:auto;height:auto;background:none;font-style:normal;font-size:9.5px;color:var(--tx3);line-height:1}
@@ -271,7 +288,9 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 font-size:15px;cursor:pointer;flex:0 0 auto}
 .ask .x:hover{background:rgba(255,255,255,.06);color:var(--tx)}
 .mono{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
-.older{text-align:center;font-size:11px;color:var(--tx3);padding:4px 0 8px}
+.older{display:block;width:100%;background:none;border:0;font-family:inherit;cursor:pointer;
+text-align:center;font-size:11px;color:var(--tx3);padding:6px 0 10px}
+.older:hover{color:var(--tx2)}
 `;
 
 export const ROOM_HTML = `<!doctype html>
@@ -308,11 +327,20 @@ export const ROOM_HTML = `<!doctype html>
         <button id="gearBtn" class="icon-btn" aria-label="الإعدادات">⚙</button>
       </div>
     </div>
+    <div class="topic" id="topicWrap">
+      <span class="topic-k">بنشتغل على</span>
+      <button class="topic-tx" id="topicBtn" type="button"></button>
+      <button class="icon-btn xs" id="topicEdit" type="button" aria-label="غيّر الموضوع">✎</button>
+    </div>
     <button class="rail" id="railBtn" aria-expanded="false" aria-controls="strip">
-      <span class="rail-dots" id="railDots"></span>
       <span class="rail-sum" id="railSum">بجيب حالة المسارات…</span>
       <span class="rail-chev" aria-hidden="true">▼</span>
     </button>
+    <div class="stall hidden" id="stall">
+      <span class="stall-tx" id="stallTx"></span>
+      <button class="btn ghost sm" data-stall-assign="1">كلّفه بمهمة</button>
+      <button class="btn ghost sm" data-stall-stop="1">وقّفه</button>
+    </div>
     <div class="strip" id="strip" hidden></div>
   </header>
   <div id="netbar" class="netbar hidden"><span>مش قادر أوصل بالسيرفر — بجرّب تاني</span><button class="btn ghost sm" id="retryBtn">جرّب دلوقتي</button></div>
@@ -367,7 +395,8 @@ export const ROOM_HTML = `<!doctype html>
 (function(){
   var st = { name: localStorage.getItem('room_name') || '', code: localStorage.getItem('room_code') || '',
              client: localStorage.getItem('room_client') || '', paused:false, pending:0, busy:false,
-             key:'', data:null, lane:'', maxId:0, booted:false, confirmId:0, dismissed:'', etag:'', admin:'' };
+             key:'', data:null, lane:'', maxId:0, booted:false, confirmId:0, dismissed:'', etag:'', admin:'',
+             extra:[], oldest:0, more:false, busyAt:0, fails:0, sending:false, note:'', noteUntil:0, laneSig:'' };
   var POLL=null;
   if(!st.client){ st.client='c'+Math.random().toString(36).slice(2)+Date.now().toString(36); localStorage.setItem('room_client',st.client); }
   var PREVIEW=(function(){ try{ return new URLSearchParams(location.search).get('preview'); }catch(e){ return null; } })();
@@ -389,25 +418,86 @@ export const ROOM_HTML = `<!doctype html>
   function isMine(sender){ var s=norm(sender); if(!s) return false; var vs=myNames();
     for(var i=0;i<vs.length;i++){ var v=vs[i]; if(!v) continue;
       if(s===v || s.indexOf(v+' ')===0 || v.indexOf(s+' ')===0) return true; } return false; }
+  function ar(n){ try{ return Number(n).toLocaleString('ar-EG'); }catch(e){ return String(n); } }
   function hm(iso){ try{ return new Date(iso).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}); }catch(e){ return ''; } }
   function ago(ts){ var s=Math.floor((Date.now()-ts)/1000); if(s<60) return 'دلوقتي'; var m=Math.floor(s/60);
-    if(m<60) return 'منذ '+m+'د'; var h=Math.floor(m/60); if(h<24) return 'منذ '+h+'س'; return 'منذ '+Math.floor(h/24)+'ي'; }
+    if(m<60) return 'منذ '+ar(m)+'د'; var h=Math.floor(m/60); if(h<24) return 'منذ '+ar(h)+'س'; return 'منذ '+ar(Math.floor(h/24))+'ي'; }
+  function silentFor(ts){ var m=Math.floor((Date.now()-ts)/60000);
+    if(m<60) return ar(m)+' دقيقة'; var h=Math.floor(m/60);
+    if(h<24) return ar(h)+(h===1?' ساعة':' ساعات'); return ar(Math.floor(h/24))+' يوم'; }
   function laneState(L){ var stale=(L.status==='شغال') && (Date.now()-L.updated_at > 15*60*1000); return stale?'stall':(CLS[L.status]||'wait'); }
   function botsWord(n){ return n===1?'بوت واحد':(n===2?'بوتين':n+' بوتات'); }
   function shortModel(m){ return String(m||'').replace('-latest','').replace('openai/',''); }
+  function note(msg, ms){
+    st.note = msg; st.noteUntil = Date.now() + (ms || 8000);
+    var el=$('typing'); if(el) el.innerHTML='<span>'+esc(msg)+'</span>';
+  }
   function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; }
 
   function railSum(s){
-    var lanes=s.lanes||[], c={work:0,done:0,wait:0,stop:0,stall:0};
-    lanes.forEach(function(L){ c[laneState(L)]++; });
+    var lanes=s.lanes||[];
     if(!lanes.length) return 'مفيش مسارات لسه';
-    var p=[];
-    if(c.work) p.push(c.work+(c.work===1?' شغال':' شغالين'));
-    if(c.stall) p.push(c.stall+(c.stall===1?' ساكت':' ساكتين'));
-    if(c.stop) p.push(c.stop+(c.stop===1?' واقف':' واقفين'));
-    if(!p.length) p.push(c.done? c.done+(c.done===1?' خلص':' خلصوا'):'مفيش حد شغال');
-    p.push('من '+lanes.length+' مسارات');
-    return p.join(' · ');
+    var work=lanes.filter(function(L){ return laneState(L)==='work'; });
+    if(!work.length){
+      var stl=lanes.filter(function(L){ return laneState(L)==='stall'; }).length;
+      return stl ? 'مفيش حد شغال دلوقتي · '+ar(stl)+(stl===1?' ساكت':' ساكتين') : 'مفيش حد شغال دلوقتي';
+    }
+    work.sort(function(a,b){ return (b.updated_at||0)-(a.updated_at||0); });
+    var top=work[0], txt=String(top.now||'').replace(/\s+/g,' ').trim();
+    if(txt.length>32) txt=txt.slice(0,31)+'…';
+    var rest=work.length-1;
+    return top.name+(txt?' · '+txt:'')+(rest>0?' · +'+ar(rest)+' شغالين':'');
+  }
+
+  function renderTopic(s){
+    var w=$('topicWrap'); if(!w || w.classList.contains('editing')) return;
+    var t=String(s.topic||'').trim();
+    $('topicBtn').textContent=t||'حدّد موضوع الغرفة';
+    $('topicBtn').title=t;
+  }
+
+  function renderStall(s){
+    var el=$('stall'); if(!el) return;
+    var best=null;
+    (s.lanes||[]).forEach(function(L){ if(laneState(L)==='stall' && (!best || (L.updated_at||0)<(best.updated_at||0))) best=L; });
+    if(!best){ el.classList.add('hidden'); el.dataset.lane=''; return; }
+    el.dataset.lane=best.name;
+    $('stallTx').innerHTML='<b>'+esc(best.name)+'</b> ساكت من '+silentFor(best.updated_at)+' — مش بيشتغل';
+    el.classList.remove('hidden');
+  }
+
+  function editTopic(){
+    var w=$('topicWrap'); if(!w) return;
+    w.classList.add('editing');
+    var cur=String((st.data&&st.data.topic)||'');
+    w.innerHTML='<span class="topic-k">الموضوع</span>'+
+      '<input id="topicInput" maxlength="160" value="'+esc(cur)+'" aria-label="موضوع الغرفة">'+
+      '<button class="btn primary sm" id="topicSave">حفظ</button>'+
+      '<button class="btn ghost sm" id="topicCancel">إلغاء</button>';
+    var i=$('topicInput'); if(i){ i.focus(); i.select(); }
+  }
+
+  function closeTopic(){
+    var w=$('topicWrap'); if(!w) return;
+    w.classList.remove('editing');
+    w.innerHTML='<span class="topic-k">بنشتغل على</span>'+
+      '<button class="topic-tx" id="topicBtn" type="button"></button>'+
+      '<button class="icon-btn xs" id="topicEdit" type="button" aria-label="غيّر الموضوع">✎</button>';
+    if(st.data) renderTopic(st.data);
+  }
+
+  function saveTopic(){
+    var i=$('topicInput'); if(!i) return;
+    var v=i.value.trim(); if(!v){ i.focus(); return; }
+    fetch('/api/topic',{method:'POST',headers:hdr(),body:JSON.stringify({text:v})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        closeTopic();
+        if(j && j.error){ note(j.message||'مش قادر أغيّر الموضوع'); return; }
+        note('الموضوع اتغيّر — البوتات هتمشي عليه من أول رد', 9000);
+        st.etag=''; st.key=''; load();
+      })
+      .catch(function(){ note('مش قادر أغيّر الموضوع — جرّب تاني'); });
   }
 
   function strip(s){
@@ -425,17 +515,19 @@ export const ROOM_HTML = `<!doctype html>
   function visible(s){
     var reseed=0;
     (s.messages||[]).forEach(function(m){ if(m.kind==='system' && String(m.body).indexOf('سياق جديد')>-1) reseed=m.id; });
-    return (s.messages||[]).filter(function(m){
-      if(m.kind==='system' && PASS_RE.test(m.body)) return false;
-      if(reseed && m.id<reseed && m.kind==='bot') return false;
-      return true;
+    var out=[], lastSys='';
+    (s.messages||[]).forEach(function(m){
+      if(m.kind==='system' && (PASS_RE.test(m.body) || String(m.body).indexOf('سياق جديد')>-1)) return;
+      if(reseed && m.id<reseed && m.kind==='bot') return;
+      if(m.kind==='system'){ var b=String(m.body||''); if(b===lastSys) return; lastSys=b; } else { lastSys=''; }
+      out.push(m);
     });
+    return out;
   }
 
   function msgHTML(m, fresh){
     if(m.kind==='system'){
-      var b=String(m.body||''); if(b.length>140) b=b.slice(0,138)+'…';
-      return '<div class="msg sys'+(fresh?' fresh':'')+'">'+esc(b)+'</div>';
+      return '<div class="msg sys'+(fresh?' fresh':'')+'" dir="auto">'+esc(m.body)+'</div>';
     }
     var mine=isMine(m.sender);
     var cls='msg '+(mine?'me':'bot '+(m.sender==='جيميناي'?'gem':'groq'));
@@ -453,18 +545,33 @@ export const ROOM_HTML = `<!doctype html>
   }
 
   function messages(s){
-    var box=$('messages'); var list=visible(s);
+    var box=$('messages'); var list=st.extra.concat(visible(s));
     var near=box.scrollHeight-box.scrollTop-box.clientHeight<160;
     if(!list.length){ box.innerHTML=emptyHTML(s); return; }
     var fresh=st.maxId||0;
-    box.innerHTML=(s.hasMore?'<div class="older">↑ فيه رسائل أقدم من كده</div>':'')+
+    var more=st.more||s.hasMore;
+    box.innerHTML=(more?'<button class="older" id="olderBtn" type="button">↑ فيه رسائل أقدم — اضغط تشوفها</button>':'')+
       list.map(function(m){ return msgHTML(m, fresh && m.id>fresh); }).join('');
     st.maxId=list[list.length-1].id;
     if(near||!fresh) box.scrollTop=box.scrollHeight;
   }
 
+  function loadOlder(){
+    var before=st.oldest||0; if(!before) return;
+    var h=hdr(); delete h['if-none-match'];
+    note('بجيب اللي أقدم…', 4000);
+    fetch('/api/state?before='+before,{headers:h}).then(function(r){ return r.json(); }).then(function(j){
+      var add=visible(j).filter(function(m){ return !st.extra.some(function(x){ return x.id===m.id; }); });
+      st.extra=add.concat(st.extra);
+      st.oldest=j.oldestId||st.oldest; st.more=!!j.hasMore;
+      st.key=''; if(st.data) messages(st.data);
+      var b=$('olderBtn'); if(b) b.scrollIntoView({block:'center'});
+    }).catch(function(){ note('مش قادر أجيب الأقدم — جرّب تاني'); });
+  }
+
   function typing(){
     var el=$('typing');
+    if(st.note && Date.now() < st.noteUntil){ el.innerHTML='<span>'+esc(st.note)+'</span>'; return; }
     if(st.paused){ el.innerHTML='<span>البوتات موقوفة</span>'; return; }
     if(st.pending>0){ el.innerHTML='<span class="dots"><i></i><i></i><i></i></span><span>البوتات بتتكلم</span>'; return; }
     el.innerHTML='';
@@ -474,22 +581,30 @@ export const ROOM_HTML = `<!doctype html>
     st.data=s; st.paused=!!s.paused; st.pending=s.pending||0;
     $('strip').innerHTML=strip(s);
     $('railSum').textContent=railSum(s);
-    var ls=s.lanes||[], cap=6, dots=ls.slice(0,cap).map(function(L){ return '<i style="background:'+DOT[laneState(L)]+'"></i>'; }).join('');
-    $('railDots').innerHTML = ls.length>cap ? dots+'<i class="more">+'+(ls.length-cap)+'</i>' : dots;
-    var k=(s.messages.length? s.messages[s.messages.length-1].id:0)+'|'+(s.steps||[]).length;
+    renderTopic(s); renderStall(s);
+    st.oldest=s.oldestId||st.oldest; st.more=!!s.hasMore;
+    var k=(s.messages.length?s.messages[0].id:0)+':'+(s.messages.length?s.messages[s.messages.length-1].id:0)+':'+s.messages.length;
     if(k!==st.key){ st.key=k; messages(s); }
     var p=$('pauseBtn');
     p.className='btn sm '+(s.paused?'on':'ghost');
     p.textContent=s.paused?'تشغيل':'إيقاف';
     p.setAttribute('aria-pressed', s.paused?'true':'false');
     typing();
-    if(st.lane && !busyTyping()) openLane(st.lane, true);
+    if(st.lane && !busyTyping()){ var sig=laneSig(st.lane); if(sig!==st.laneSig){ st.laneSig=sig; openLane(st.lane,true); } }
+  }
+
+  function laneSig(name){
+    var s=st.data||{};
+    var L=(s.lanes||[]).filter(function(x){ return x.name===name; })[0]||{};
+    var sp=(s.steps||[]).filter(function(x){ return x.lane===name; });
+    return [L.name,L.status,L.now,L.stopped,L.updated_at,sp.length,sp.length?sp[0].id:0].join('|');
   }
 
   function openLane(name, quiet){
     st.lane=name;
     var s=st.data||{}; var L=(s.lanes||[]).filter(function(x){ return x.name===name; })[0];
     if(!L) return;
+    var prev=$('laneTask'); var typed=prev?prev.value:''; var foc=prev&&document.activeElement===prev; var caret=foc?prev.selectionStart:0;
     var k=laneState(L);
     var steps=(s.steps||[]).filter(function(x){ return x.lane===name; }).slice(0,8);
     $('lanePanel').innerHTML='<div class="grab"></div>'+
@@ -500,19 +615,26 @@ export const ROOM_HTML = `<!doctype html>
       '<div class="sep"></div><div class="sect">آخر خطواته</div>'+
       (steps.length?steps.map(function(x){ return '<div class="step"><span style="flex:1">'+esc(x.body)+'</span><span class="tm">'+hm(x.created_at)+'</span></div>'; }).join(''):'<div class="sub tight">مفيش خطوات منه لسه.</div>')+
       '<div class="row" style="margin-top:16px"><button class="btn ghost wide" id="closeLane">إغلاق</button></div>';
+    var nt=$('laneTask');
+    if(nt && typed) nt.value=typed;
+    if(nt && foc){ nt.focus(); try{ nt.setSelectionRange(caret,caret); }catch(e){} }
     if(!quiet) $('laneSheet').classList.remove('hidden');
   }
 
   function renderSettings(s){
     var roster=s.roster||[], provs=s.providers||[];
+    var typedKeys={}, actEl=document.activeElement, actKey=(actEl&&actEl.dataset)?actEl.dataset.provkey:'';
+    var actCaret=actKey?actEl.selectionStart:0;
+    var sel=$('botProvider')?$('botProvider').value:'';
+    Array.prototype.forEach.call(document.querySelectorAll('[data-provkey]'), function(el){ if(el.value) typedKeys[el.dataset.provkey]=el.value; });
     var keysHeld=provs.filter(function(p){ return p.hasKey; }).length;
-    $('rosterNote').textContent=botsWord(roster.length)+' في الغرفة · سقف الغرفة '+(s.maxBots||4);
-    $('provCount').textContent=keysHeld+' من '+provs.length+' مزوّدين عندهم مفاتيح';
+    $('rosterNote').textContent=(roster.length? roster.map(function(b){ return b.name; }).join(' و ')+' في الغرفة' : 'مفيش بوتات لسه');
+    $('provCount').textContent='مفاتيح عند '+ar(keysHeld)+' من '+ar(provs.length)+' مزوّدين';
     $('rosterList').innerHTML=roster.map(function(b){
       var initial=String(b.name||'?').slice(0,1);
       var confirming=st.confirmId===b.id;
       return '<div class="card-row"><span class="who ac">'+esc(initial)+'</span>'+
-        '<div><div class="nm">'+esc(b.name)+'</div><div class="mt">'+esc(b.provider)+' · <span class="mono">'+esc(shortModel(b.model))+'</span></div></div>'+
+        '<div><div class="nm">'+esc(b.name)+'</div><div class="mt">'+esc(b.provider)+'</div></div>'+
         '<div class="acts"><button class="btn ghost sm" data-bot="'+b.id+'">'+(b.enabled?'إيقاف':'تشغيل')+'</button>'+
         '<button class="btn danger sm" data-remove="'+b.id+'">'+(confirming?'متأكد؟':'حذف')+'</button></div></div>';
     }).join('');
@@ -524,33 +646,42 @@ export const ROOM_HTML = `<!doctype html>
         '<div class="acts">'+(ok?'':'<input data-provkey="'+esc(p.slug)+'" placeholder="حط المفتاح" style="width:132px;padding:8px 10px;border-radius:10px;border:1px solid var(--line2);background:var(--s2);color:var(--tx);font-size:13px;font-family:var(--f);outline:none">'+
           '<button class="btn primary sm" data-savekey="'+esc(p.slug)+'">حفظ</button>')+'</div></div>';
     }).join('');
+    Object.keys(typedKeys).forEach(function(slug){
+      var el=document.querySelector('[data-provkey="'+slug+'"]'); if(!el) return;
+      el.value=typedKeys[slug];
+      if(slug===actKey){ el.focus(); try{ el.setSelectionRange(actCaret,actCaret); }catch(e){} }
+    });
+    if(sel){ try{ $('botProvider').value=sel; }catch(e){} }
   }
 
   function load(){
     var q = st.name ? ('?name=' + encodeURIComponent(st.name)) : '';
     var h = hdr(); if(st.etag) h['if-none-match'] = st.etag;
     return fetch('/api/state' + q, {headers: h}).then(function(r){
+      if(r.status === 304){ st.fails=0; $('conn').classList.add('on'); $('netbar').classList.add('hidden'); return { unchanged:true }; }
       if(r.status === 401){ gate('اكتب كود الغرفة علشان تدخل'); return null; }
-      if(r.status === 304) return { unchanged:true };
+      if(!r.ok) throw new Error('http '+r.status);
       var tag = r.headers.get('etag'); if(tag) st.etag = tag;
       return r.json();
     }).then(function(j){
       if(!j) return null;
+      st.fails=0;
       $('conn').classList.add('on'); $('netbar').classList.add('hidden');
       if(!st.booted){ st.booted=true; document.body.classList.remove('booting'); }
-      if(j.unchanged){ if(st.pending>0 && !st.busy && !st.paused) tick(); return j; }
+      if(j.unchanged){ if(st.pending>0 && !st.paused && (!st.busy || Date.now()-st.busyAt>20000)) tick(); return j; }
       render(j);
       if(!$('settingsSheet').classList.contains('hidden') && !busyTyping()) renderSettings(j);
-      if(j.pending>0 && !st.busy && !j.paused) tick();
+      if(j.pending>0 && !j.paused && (!st.busy || Date.now()-st.busyAt>20000)) tick();
       return j;
     }).catch(function(){
+      st.fails++;
       $('conn').classList.remove('on');
-      if(st.booted) $('netbar').classList.remove('hidden');
+      if(st.booted && st.fails>=2){ $('netbar').classList.remove('hidden'); }
     });
   }
 
   function tick(){
-    st.busy = true; var n = 0;
+    st.busy = true; st.busyAt = Date.now(); var n = 0;
     function step(){
       if(st.pending<=0 || n>=8){ st.busy=false; return; }
       n++;
@@ -583,22 +714,30 @@ export const ROOM_HTML = `<!doctype html>
 
   function send(){
     var t = $('input').value.trim();
-    if(!t || !st.name) return;
-    if(t.length>2000){ $('netbar').classList.remove('hidden');
-      $('netbar').firstElementChild.textContent='الرسالة طويلة — أقصى 2000 حرف'; return; }
+    if(!t || !st.name || st.sending) return;
+    st.sending = true;
     $('input').value=''; $('input').style.height='auto'; $('send').disabled=true;
-    fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:t, client:st.client})})
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        if(j && j.error){ return restore(j.message || 'مش قادر أبعت الرسالة'); }
-        st.etag=''; load(); setTimeout(load, 1400);
-      })
-      .catch(function(){ restore('الشبكة قطعت — الرسالة لسه في الصندوق'); });
-    function restore(msg){
-      $('input').value=t; $('send').disabled=false;
-      $('netbar').classList.remove('hidden');
-      $('netbar').firstElementChild.textContent=msg;
+    var mid='m'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+    function putBack(){ if(!$('input').value){ $('input').value=t; $('send').disabled=false; $('input').style.height='auto'; } }
+    function attempt(n){
+      fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:t, client:st.client, mid:mid})})
+        .then(function(r){
+          if(r.status===401){ gate('اكتب كود الغرفة علشان تدخل'); throw new Error('gate'); }
+          if(!r.ok) throw new Error('http '+r.status);
+          return r.json();
+        }).then(function(j){
+          st.sending=false;
+          if(j && j.error){ note(j.message||'مش قادر أبعت'); putBack(); return load(); }
+          if(j && j.truncated){ note('الرسالة طويلة — اتبعت أول '+j.len+' حرف بس', 12000); }
+          st.etag=''; load(); setTimeout(load, 1400);
+        }).catch(function(e){
+          if(String(e&&e.message)==='gate'){ st.sending=false; putBack(); return; }
+          if(n<1){ note('مفيش اتصال — بحاول تاني'); setTimeout(function(){ attempt(n+1); }, 1200); return; }
+          st.sending=false; putBack();
+          note('مش قادر أبعت — الرسالة رجعتلك، جرّب تاني', 12000);
+        });
     }
+    attempt(0);
   }
 
   function post(url, body, after){
@@ -619,11 +758,17 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='joinBtn') return join();
     if(t.id==='send') return send();
     if(t.id==='retryBtn'){ return load(); }
+    if(t.id==='olderBtn'){ return loadOlder(); }
+    if(t.id==='topicBtn'||t.id==='topicEdit'){ return editTopic(); }
+    if(t.id==='topicSave'){ return saveTopic(); }
+    if(t.id==='topicCancel'){ return closeTopic(); }
+    if(t.closest('[data-stall-assign]')){ var sn=$('stall').dataset.lane; if(sn){ openLane(sn); var si=$('laneTask'); if(si) si.focus(); } return; }
+    if(t.closest('[data-stall-stop]')){ var sn2=$('stall').dataset.lane; if(sn2) return post('/api/lane',{lane:sn2, stopped:true}); }
     if(t.closest('#railBtn')) return toggleRail();
     if(t.id==='pauseBtn') return post('/api/pause',{paused: !st.paused});
     if(t.id==='gearBtn'){ $('settingsSheet').classList.remove('hidden'); if(st.data) renderSettings(st.data); return; }
     if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
-    if(t.id==='closeLane'){ st.lane=''; $('laneSheet').classList.add('hidden'); return; }
+    if(t.id==='closeLane'){ st.lane=''; st.laneSig=''; $('laneSheet').classList.add('hidden'); return; }
     var op=t.closest('[data-open]'); if(op) return openLane(op.getAttribute('data-open'));
     if(PREVIEW) return;
     var tg=t.closest('[data-toggle]'); if(tg) return post('/api/lane',{lane:tg.getAttribute('data-toggle'), stopped: tg.getAttribute('data-stop')==='1'});
@@ -731,7 +876,7 @@ export const ROOM_HTML = `<!doctype html>
   load(); POLL=setInterval(load, 2500);
   document.addEventListener('visibilitychange', function(){
     if(document.hidden){ if(POLL){ clearInterval(POLL); POLL=null; } }
-    else { if(!POLL) POLL=setInterval(load, 2500); st.etag=''; load(); }
+    else { if(!POLL) POLL=setInterval(load, 2500); st.busy=false; st.etag=''; st.key=''; load(); }
   });
   setInterval(function(){ if(st.data){ $('strip').innerHTML = strip(st.data); $('railSum').textContent = railSum(st.data); } }, 30000);
 })();

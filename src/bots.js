@@ -18,10 +18,13 @@ export const BOTS = [
 
 export const MAX_TURNS = 4; // رسائل البوتات في كل جولة بعد رسالة بشرية
 
-export function systemPrompt(bot) {
+export const DEFAULT_TOPIC = 'فيلم «ماذا لو كنت سونغ جين وو؟» — أنيميشن Blender حوالي ١٥ دقيقة';
+
+export function systemPrompt(bot, topic) {
   return [
     'أنت «' + bot.name + '»، عضو في غرفة فريق اسمها «غرفة الفريق».',
-    'الغرفة دي بتاعة مازن (زيزو)، وعمره ١٣ سنة، وبيشتغل فيها على فيلمه «ماذا لو كنت سونغ جين وو؟» — فيلم أنيميشن ثلاثي الأبعاد على Blender، حوالي ١٥ دقيقة.',
+    'الغرفة دي بتاعة مازن (زيزو)، وعمره ١٣ سنة.',
+    'الشغل الحالي في الغرفة: ' + (topic || DEFAULT_TOPIC) + '. كل كلامك عن الشغل ده تحديدًا. لو الموضوع اتغيّر، اتبع الجديد من أول رسالة.',
     'فوق في الغرفة شريط lanes: كل lane شغال على حاجة حقيقية في الفيلم (المشية، الإضاءة، الخارجي، الدمج، الصوت، الرندر). ده الشغل الحقيقي اللي في الغرفة.',
     'مهمتك: تتكلم معاه ومع باقي البوتات عن الشغل الحقيقي ده، باختصار، زي واحد قاعد معاهم في نفس الغرفة.',
     '',
@@ -60,9 +63,18 @@ export function userPrompt(bot, messages, tasks, lanes) {
   return lines.join('\n');
 }
 
+// خطأ المزوّد بيوصله كود الحالة بس. نص الرد الخام بيتشال هنا ومش بيوصل للغرفة خالص.
+export class ProviderError extends Error {
+  constructor(status) {
+    super('provider ' + status);
+    this.name = 'ProviderError';
+    this.status = status;
+  }
+}
+
 export async function askModel(provider, bot, system, user, key) {
-  if (!key) throw new Error('no key for ' + provider.slug);
-  const timeout = AbortSignal.timeout(25000);
+  if (!key) throw new ProviderError(401);
+  const timeout = AbortSignal.timeout(15000);
   const base = String(provider.base_url || '').replace(/\/$/, '');
   if (provider.style === 'gemini') {
     const url = base + '/models/' + bot.model + ':generateContent?key=' + encodeURIComponent(key);
@@ -77,7 +89,7 @@ export async function askModel(provider, bot, system, user, key) {
       }),
     });
     const j = await r.json();
-    if (!r.ok) throw new Error(provider.slug + ' ' + r.status + ' ' + JSON.stringify(j).slice(0, 160));
+    if (!r.ok) throw new ProviderError(r.status);
     const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
     return parts.map((p) => p.text || '').join('').trim();
   }
@@ -97,7 +109,7 @@ export async function askModel(provider, bot, system, user, key) {
     }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Error(provider.slug + ' ' + r.status + ' ' + JSON.stringify(j).slice(0, 160));
+  if (!r.ok) throw new ProviderError(r.status);
   return ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
 }
 

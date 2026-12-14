@@ -2,21 +2,13 @@
 // الفكرة: غرفة واحدة، يدخلها أي حد باسمه، وفيها بوتان (جيميناي وجروق) بيتكلموا مع بعض
 // ويقسّموا المهام على لوحة مشتركة. مفاتيح الموديلات تبقى على السيرفر فقط.
 import { ROOM_HTML, ADMIN_HTML } from './page.js';
-import { BOTS, MAX_TURNS, systemPrompt, userPrompt, askModel, parseActions } from './bots.js';
+import { BOTS, MAX_TURNS, DEFAULT_TOPIC, systemPrompt, userPrompt, askModel, parseActions } from './bots.js';
 
-const json = (obj, status = 200) =>
+const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
   });
-function hashStr(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36);
-}
 const html = (body) =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 
@@ -40,10 +32,18 @@ async function ensureSchema(env) {
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS dedupe (k TEXT PRIMARY KEY, msg_id INTEGER NOT NULL, created_at TEXT NOT NULL)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')"),
   ]);
   try { await env.DB.prepare('ALTER TABLE lanes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)").run();
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')").run();
+  try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN refunds INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
+  schemaReady = true;
+}
+
+// التهيئة الأولية بتحصل مرة واحدة في عمر القاعدة، مش في كل cold start.
+async function seedRoom(env) {
   const provCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM providers').first();
   if (!provCount || !provCount.n) {
     const seed = [
@@ -68,7 +68,7 @@ async function ensureSchema(env) {
     await env.DB.prepare('INSERT OR IGNORE INTO lanes (name, status, now, updated_at) VALUES (?, \'مستني\', \'\', ?)').bind(name, now).run();
   }
   await env.DB.prepare('DELETE FROM lanes WHERE name IN (SELECT name FROM bots)').run();
-  schemaReady = true;
+  await putSetting(env, 'seeded_v1', '1');
 }
 
 async function getSetting(env, key) {
@@ -98,15 +98,36 @@ async function getKeys(env) {
   return out;
 }
 
+// آخر ظهور بيتحدّث كل ٢٥ ثانية بدل ما يكتب صف في كل poll (الصفحة بتسأل كل ٢.٥ ثانية).
+const PRESENCE_REFRESH_MS = 25000;
 async function touch(env, name, kind) {
   const now = Date.now();
-  const row = await env.DB.prepare('SELECT last_seen FROM presence WHERE name = ?').bind(name).first();
-  if (row && now - Number(row.last_seen) < 30000) return;
   await env.DB.prepare(
-    'INSERT INTO presence (name, kind, last_seen) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, kind = excluded.kind'
+    'INSERT INTO presence (name, kind, last_seen) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, kind = excluded.kind WHERE presence.last_seen < ?'
   )
-    .bind(name, kind, now)
+    .bind(name, kind, now, now - PRESENCE_REFRESH_MS)
     .run();
+}
+
+// رقم إصدار بيتزوّد مع أي تغيير، عشان الصفحة تعرف إن اللي عندها قديم من غير ما تسحب الغرفة كلها.
+async function bumpRev(env) {
+  await env.DB.prepare(
+    "INSERT INTO settings (key, value) VALUES ('rev', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(settings.value AS INTEGER) + 1 AS TEXT)"
+  ).run();
+}
+
+// بصمة رخيصة (استعلام واحد) بتوصف حالة الغرفة كلها.
+async function roomVersion(env) {
+  const row = await env.DB.prepare(
+    "SELECT (SELECT COALESCE(value,'0') FROM settings WHERE key='rev') AS rev," +
+      ' (SELECT COALESCE(MAX(id),0) FROM messages) AS m,' +
+      ' (SELECT COALESCE(MAX(id),0) FROM steps) AS s,' +
+      ' (SELECT COALESCE(MAX(updated_at),0) FROM lanes) AS l,' +
+      " (SELECT COALESCE(MAX(updated_at),'') FROM tasks) AS t," +
+      ' (SELECT COALESCE(SUM(turns_left),0) FROM rounds WHERE active = 1) AS r,' +
+      " (SELECT COALESCE(value,'0') FROM settings WHERE key='paused') AS p"
+  ).first();
+  return [row.rev, row.m, row.s, row.l, row.t, row.r, row.p].join('.');
 }
 
 // كود الغرفة: حاجة واحدة مشتركة، بتتحقق على السيرفر قبل أي رسالة أو نداء موديل.
@@ -115,8 +136,6 @@ function codeOk(env, request) {
   const expected = String(env.ROOM_CODE || '').trim();
   return !!expected && given === expected;
 }
-
-const MAX_ROUNDS_PER_HOUR = 10;
 
 // القائد بيوقف الجولة بكلمة. الكلمة تغلب قاعدة الأربع رسائل.
 const STOP_RE = /(^|[^\p{L}])(stop|enough)([^\p{L}]|$)|وقف|بلاش|اسكت|كفاية|خلاص/i;
@@ -168,39 +187,48 @@ function cleanName(raw) {
   return name || '';
 }
 
+const HISTORY_LIMIT = 120;
+
 async function getState(env, url) {
-  const name = cleanName(url.searchParams.get('name'));
-  if (name) await touch(env, name, 'human');
-  const [msgs, tasks, pres, round, keys, lanes, steps] = await Promise.all([
-    env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT 120').all(),
+  // before=<id> بيجيب اللي قبله، عشان الصفحة تقدر تنزّل أقدم من آخر ١٢٠ رسالة.
+  const before = parseInt(url.searchParams.get('before') || '', 10);
+  const [msgs, tasks, pres, round, keys, lanes, steps, roster] = await Promise.all([
+    before > 0
+      ? env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages WHERE id < ? ORDER BY id DESC LIMIT ?').bind(before, HISTORY_LIMIT).all()
+      : env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT ?').bind(HISTORY_LIMIT).all(),
     env.DB.prepare("SELECT id, title, assignee, status, updated_at FROM tasks ORDER BY (status = 'done'), id DESC LIMIT 60").all(),
     env.DB.prepare('SELECT name, kind, last_seen FROM presence').all(),
     env.DB.prepare('SELECT turns_left FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first(),
     getKeys(env),
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
+    getBots(env),
   ]);
+  const oldestId = msgs.results.length ? msgs.results[msgs.results.length - 1].id : 0;
+  const older = oldestId
+    ? await env.DB.prepare('SELECT 1 AS x FROM messages WHERE id < ? LIMIT 1').bind(oldestId).first()
+    : null;
   const now = Date.now();
   const online = pres.results
     .filter((r) => now - r.last_seen < 90000)
     .map((r) => ({ name: r.name, kind: r.kind }));
-  // البوتات دايمًا موجودة في الغرفة
-  for (const b of BOTS) if (!online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
-  const roster = await getBots(env);
-  const botNames = roster.map((b) => b.name);
+  // البوتات اللي في الروستر بس (البوت اللي اتشال ما يفضلش ظاهر كأنه موجود)
+  for (const b of roster) if (!online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
   return {
     messages: msgs.results.reverse(),
+    hasMore: !!older,
+    oldestId,
     tasks: tasks.results,
     online,
     pending: round ? round.turns_left : 0,
     paused: await isPaused(env),
-    lanes: lanes.results.filter((l) => !botNames.includes(l.name)),
+    lanes: lanes.results.filter((l) => !roster.some((b) => b.name === l.name)),
+    topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
     steps: steps.results,
-    roster,
+    roster: roster,
     providers: (await getProviders(env)).map((p) => ({ slug: p.slug, label: p.label, signup: p.signup, hasKey: !!keys[p.slug] })),
     maxBots: Math.max(2, Object.values(keys).filter(Boolean).length * 2),
     bots: roster.map((b) => ({ id: b.id, name: b.name, provider: b.provider, model: b.model, enabled: !!b.enabled, ready: !!keys[b.provider] })),
-    hasMore: msgs.results.length >= 120,
   };
 }
 
@@ -220,81 +248,158 @@ async function addMessage(env, sender, kind, body) {
   return res.meta.last_row_id;
 }
 
+const MAX_BODY_CHARS = 8000;
+
 async function say(env, request) {
   const body = await request.json().catch(() => ({}));
   const name = cleanName(body.name);
-  const text = String(body.body || '').trim();
+  const raw = String(body.body || '').trim();
+  const text = raw.slice(0, MAX_BODY_CHARS);
   if (!name || !text) return { error: 'رسالة فاضية' };
-  if (text.length > 2000) return { error: 'too long', message: 'أقصى طول للرسالة 2000 حرف' };
-  await touch(env, name, 'human');
-  const stopped = isStop(text);
+  const truncated = raw.length > text.length;
   const client = String(body.client || '').trim().slice(0, 64) || 'anon';
-  const since = Date.now() - 3600000;
-  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM rate WHERE client = ? AND ts > ?').bind(client, since).first();
+  const mid = String(body.mid || '').trim().slice(0, 64);
+  await touch(env, name, 'human');
+  // نفس البصمة مرتين = نفس الرسالة (إعادة محاولة بعد ما النت ضاع فيها الرد). مش بنكتبها تاني.
+  // الحجز في dedupe نفسه هو اللي بيمنع التكرار، عشان نقرتين في نفس اللحظة ما يعدّوش الاتنين.
+  const dk = mid ? client + '|' + mid : '';
+  if (dk) {
+    const claim = await env.DB.prepare('INSERT OR IGNORE INTO dedupe (k, msg_id, created_at) VALUES (?, 0, ?)')
+      .bind(dk, new Date().toISOString())
+      .run();
+    if (!claim.meta.changes) {
+      const seen = await env.DB.prepare('SELECT msg_id FROM dedupe WHERE k = ?').bind(dk).first();
+      return { ok: true, id: seen ? seen.msg_id : 0, duplicate: true, truncated };
+    }
+  }
+  const stopped = isStop(text);
+  if (Math.random() < 0.05) await env.DB.prepare('DELETE FROM rate WHERE ts < ?').bind(Date.now() - 7200000).run();
   if (!stopped) await env.DB.prepare('INSERT INTO rate (client, ts) VALUES (?, ?)').bind(client, Date.now()).run();
-  const id = await addMessage(env, name, 'human', text);
+  let id;
+  try {
+    id = await addMessage(env, name, 'human', text);
+  } catch (e) {
+    if (dk) await env.DB.prepare('DELETE FROM dedupe WHERE k = ?').bind(dk).run();
+    throw e;
+  }
+  if (dk) await env.DB.prepare('UPDATE dedupe SET msg_id = ? WHERE k = ?').bind(id, dk).run();
+  const out = { ok: true, id, truncated };
+  if (truncated) out.len = text.length;
   if (stopped) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
     await addMessage(env, 'النظام', 'system', '⏹️ وقفت البوتات. مش هيردوا تاني في الجولة دي.');
-    return { ok: true, id, stopped: true };
+    return { ...out, stopped: true };
   }
-  if (await isPaused(env)) return { ok: true, id, paused: true };
+  if (await isPaused(env)) return { ...out, paused: true };
   // جولة جديدة: البوتات ترد بعد كل رسالة بشرية
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
   await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
     .bind(MAX_TURNS, new Date().toISOString())
     .run();
-  return { ok: true, id };
+  return out;
 }
 
 // البوت لو رجّع نفس كلامه السابق تقريبًا، الرسالة بتتشال والدور يمر.
 function normBody(s) {
   return String(s || '').toLowerCase().replace(/[\u064B-\u0652]/g, '').replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 }
-function nearSame(a, b) {
+function nearSame(a, b, threshold = 0.8) {
   const A = normBody(a), B = normBody(b);
   if (!A || !B) return false;
   if (A === B) return true;
   const ta = new Set(A.split(' ')), tb = new Set(B.split(' '));
   let inter = 0;
   ta.forEach((t) => { if (tb.has(t)) inter++; });
-  return inter / Math.min(ta.size, tb.size) >= 0.8;
+  return inter / Math.min(ta.size, tb.size) >= threshold;
 }
 
-// أخطاء المزوّدين بتتحول لكلام مفهوم من غير أي تفاصيل داخلية أو أجزاء من مفاتيح.
-function safeErr(raw) {
-  const s = String(raw || '');
-  if (/429/.test(s)) return 'حد المزوّد خلص مؤقتًا، هيرجع بعد شويّة';
-  if (/no key/i.test(s)) return 'مفتاح المزوّد ناقص — ضيفه من ⚙';
-  if (/40[13]|invalid|unauthor|api.?key/i.test(s)) return 'مفتاح المزوّد مش مقبول';
-  if (/timeout|timed out|ETIMEDOUT|abort/i.test(s)) return 'المزوّد اتأخر في الرد';
-  return 'المزوّد مرجّعش رد صالح';
+// البوت بيسأل نفس السؤال تاني قبل ما حد يرد عليه. ده مش تكرار لفظي، ده سؤال معلّق،
+// فبنقفله من الحالة: سؤال من غير رد في آخر ١٠ دقايق = الدور يمر.
+const ASK_WINDOW_MS = 10 * 60 * 1000;
+async function repeatedAsk(env, bot, body) {
+  const rows = await env.DB.prepare("SELECT id, body, created_at FROM messages WHERE sender = ? AND kind = 'bot' ORDER BY id DESC LIMIT 4").bind(bot.name).all();
+  const recent = rows.results || [];
+  const now = Date.now();
+  for (const m of recent) {
+    const t = Date.parse(m.created_at) || 0;
+    if (now - t > ASK_WINDOW_MS) break;
+    if (nearSame(m.body, body, 0.6)) return 'same';
+  }
+  const last = recent[0];
+  if (last) {
+    const t = Date.parse(last.created_at) || 0;
+    if (/[؟?]/.test(String(last.body || '')) && now - t <= ASK_WINDOW_MS) {
+      const answered = await env.DB.prepare("SELECT 1 AS x FROM messages WHERE id > ? AND kind = 'human' LIMIT 1").bind(last.id).first();
+      if (!answered) return 'unanswered';
+    }
+  }
+  return '';
 }
 
-// دور واحد لبوت. آمن ضد النقر المزدوج: الخصم بيحصل في UPDATE شرطي.
+// سبب مختصر للمزوّد: ممنوع نص الرد الخام يوصل للغرفة (ممكن يكون فيه حتة من المفتاح).
+function providerReason(e) {
+  const status = Number((e && e.status) || 0);
+  if (!status) return 'مفيش اتصال بالمزوّد';
+  if (status === 401 || status === 403) return 'المفتاح مرفوض';
+  if (status === 429) return 'المزوّد مشغول (429)';
+  if (status === 404) return 'اسم الموديل غلط';
+  if (status >= 500) return 'المزوّد عنده عطل (' + status + ')';
+  return 'المزوّد رجّع خطأ ' + status;
+}
+
+// كارت البوت بيتحمر لما المزوّد يرجع 429، وبينضف لوحده أول ما يرد تاني.
+async function markProviderStalled(env, bot) {
+  const was = await env.DB.prepare('SELECT status FROM lanes WHERE name = ?').bind(bot.name).first();
+  await setLane(env, bot.name, { status: 'واقف', now: 'المزوّد رجّع 429 — استنى شويّة' });
+  if (was && was.status === 'واقف') return; // إعلان واحد لكل تعطّل، مش سطر مع كل محاولة
+  await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+    .bind(bot.name, 'حد المزوّد خلص (429) فوقفت مؤقتًا', new Date().toISOString())
+    .run();
+  await addMessage(env, 'النظام', 'system', '⏳ ' + bot.name + ' مستني شويّة: المزوّد رجّع 429 (حد الاستخدام). هحاول تاني لوحده.');
+}
+async function clearProviderStalled(env, bot) {
+  const row = await env.DB.prepare('SELECT status FROM lanes WHERE name = ?').bind(bot.name).first();
+  if (row && row.status === 'واقف') {
+    await env.DB.prepare("UPDATE lanes SET status = 'شغال', now = 'رجع يرد تاني', updated_at = ? WHERE name = ?")
+      .bind(Date.now(), bot.name)
+      .run();
+    await addMessage(env, 'النظام', 'system', '✅ ' + bot.name + ' رجع يرد.');
+  }
+}
+
+// حجز الدور: مقارنة وتبديل على turn_no. cron والصفحة ممكن ينادوا في نفس اللحظة،
+// وواحد بس بيكسب كل رقم دور — التاني بيقرا تاني ويكسب اللي بعده.
+async function claimTurn(env, roundId) {
+  for (let i = 0; i < 4; i++) {
+    const cur = await env.DB.prepare('SELECT turns_left, turn_no FROM rounds WHERE id = ? AND active = 1').bind(roundId).first();
+    if (!cur || cur.turns_left <= 0) return null;
+    const upd = await env.DB.prepare(
+      'UPDATE rounds SET turns_left = turns_left - 1, turn_no = turn_no + 1 WHERE id = ? AND active = 1 AND turns_left > 0 AND turn_no = ?'
+    )
+      .bind(roundId, cur.turn_no)
+      .run();
+    if (upd.meta.changes) return { turns_left: cur.turns_left - 1, turn_no: cur.turn_no + 1 };
+  }
+  return null;
+}
+
+// دور واحد لبوت.
 async function stepRound(env) {
   if (await isPaused(env)) return { idle: true, paused: true };
-  const round = await env.DB.prepare('SELECT id, turns_left FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first();
+  const round = await env.DB.prepare('SELECT id FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first();
   if (!round) return { idle: true };
-  const upd = await env.DB.prepare(
-    'UPDATE rounds SET turns_left = turns_left - 1, turn_no = turn_no + 1 WHERE id = ? AND turns_left > 0 AND active = 1'
-  )
-    .bind(round.id)
-    .run();
-  if (!upd.meta.changes) {
+  const claim = await claimTurn(env, round.id);
+  if (!claim) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
     return { idle: true };
   }
-  const cur = await env.DB.prepare('SELECT turns_left, turn_no FROM rounds WHERE id = ?').bind(round.id).first();
-  if (!cur || cur.turns_left <= 0) {
-    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
-  }
+  if (claim.turns_left <= 0) await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
   const roster = (await getBots(env)).filter((b) => b.enabled);
   if (!roster.length) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
     return { idle: true, noroster: true };
   }
-  const bot = roster[(cur.turn_no - 1) % roster.length];
+  const bot = roster[(claim.turn_no - 1) % roster.length];
   const providers = await getProviders(env);
   const provider = providers.find((p) => p.slug === bot.provider);
   if (!provider) {
@@ -302,6 +407,10 @@ async function stepRound(env) {
     return { ran: true, bot: bot.name, error: true };
   }
   const keys = await getKeys(env);
+  if (!keys[provider.slug]) {
+    await addMessage(env, 'النظام', 'system', '⚠️ مفيش مفتاح لـ ' + provider.label + ' — ضيفه من ⚙ «المزوّدين والمفاتيح».');
+    return { ran: true, bot: bot.name, error: true };
+  }
   const ctxFrom = parseInt((await getSetting(env, 'context_from')) || '0', 10) || 0;
   const [msgs, tasks, laneRows] = await Promise.all([
     env.DB.prepare('SELECT id, sender, kind, body FROM messages WHERE id > ? ORDER BY id DESC LIMIT 14').bind(ctxFrom).all(),
@@ -310,23 +419,34 @@ async function stepRound(env) {
   ]);
   let reply = '';
   try {
-    reply = await askModel(provider, bot, systemPrompt(bot), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
+    const topic = (await getSetting(env, 'topic')) || DEFAULT_TOPIC;
+    reply = await askModel(provider, bot, systemPrompt(bot, topic), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
   } catch (e) {
-    const msg = String((e && e.message) || e);
-    if (msg.includes('429')) {
-      await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
-        .bind(bot.name, 'حد المزوّد خلص (429) فوقفت مؤقتًا', new Date().toISOString())
+    const status = Number((e && e.status) || 0);
+    const transient = !status || status === 408 || status === 429 || status >= 500;
+    // الدور اتدفع والرد مجاش (نت قطع / مزوّد مشغول): نرجّعه للجولة بدل ما الجولة تقصر في السر.
+    if (transient) {
+      const back = await env.DB.prepare(
+        'UPDATE rounds SET turns_left = turns_left + 1, turn_no = MAX(turn_no - 1, 0), refunds = refunds + 1 WHERE id = ? AND active = 1 AND refunds < 2 AND turns_left < ?'
+      )
+        .bind(round.id, MAX_TURNS)
         .run();
+      if (back.meta.changes) {
+        if (status === 429) await markProviderStalled(env, bot);
+        return { ran: true, bot: bot.name, error: true, retry: true };
+      }
     }
-    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مقدرش يرد دلوقتي — ' + safeErr(msg));
+    if (status === 429) await markProviderStalled(env, bot);
+    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مش قادر يرد: ' + providerReason(e));
     return { ran: true, bot: bot.name, error: true };
   }
+  await clearProviderStalled(env, bot);
   const { body, tasks: newTasks, dones } = parseActions(reply);
   if (body) {
-    const prev = await env.DB.prepare("SELECT body FROM messages WHERE sender = ? AND kind = 'bot' ORDER BY id DESC LIMIT 1").bind(bot.name).first();
-    if (prev && nearSame(prev.body, body)) {
+    const why = await repeatedAsk(env, bot, body);
+    if (why) {
       await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
-      return { ran: true, bot: bot.name, pass: true, dup: true };
+      return { ran: true, bot: bot.name, pass: true, dup: why };
     }
   }
   if (!body || /^PASS$/i.test(body)) {
@@ -345,6 +465,7 @@ async function stepRound(env) {
     openTasks.results.push({ title: clean });
   }
   if (newTasks.length) {
+    await setLane(env, bot.name, { status: 'شغال', now: newTasks[0].slice(0, 200), stopped: false });
     await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
       .bind(bot.name, 'أخد مهمة: ' + newTasks[0].slice(0, 200), now)
       .run();
@@ -402,9 +523,10 @@ async function setPaused(env, request) {
 // نقطة واحدة يبعت عليها أي lane سطر حالته من غير أي تعقيد.
 async function postLane(env, request) {
   const body = await request.json().catch(() => ({}));
+  const laneName = String(body.lane || body.name || '').trim().slice(0, 40);
+  if (laneName && (await getBots(env)).some((b) => b.name === laneName)) return { error: 'bot', message: 'ده بوت مش مسار' };
   const name = String(body.lane || body.name || '').trim().slice(0, 40);
   if (!name) return { error: 'lane مطلوب' };
-  if ((await getBots(env)).some((b) => b.name === name)) return { error: 'bot', message: 'ده بوت مش مسار' };
   const status = String(body.status || 'شغال').trim().slice(0, 20);
   const nowLine = String(body.now || body.current || '').trim().slice(0, 200);
   const step = String(body.step || nowLine).trim().slice(0, 300);
@@ -454,6 +576,11 @@ async function assignTask(env, request) {
 const MAX_BOTS = 4;
 
 async function postBot(env, request) {
+  const out = await postBotInner(env, request);
+  await bumpRev(env);
+  return out;
+}
+async function postBotInner(env, request) {
   const body = await request.json().catch(() => ({}));
   const all = await getBots(env);
   if (body.toggle) {
@@ -497,6 +624,11 @@ async function postBot(env, request) {
 }
 
 async function postProvider(env, request) {
+  const out = await postProviderInner(env, request);
+  await bumpRev(env);
+  return out;
+}
+async function postProviderInner(env, request) {
   const body = await request.json().catch(() => ({}));
   if (body.setKey || body.key) {
     const given = String(request.headers.get('x-admin-code') || '').trim();
@@ -526,6 +658,18 @@ async function postProvider(env, request) {
   }
   await putSetting(env, 'key_' + slug, key);
   return { ok: true, slug };
+}
+
+// موضوع الغرفة: مازن بيحدده، والبوتات تتبعه من أول رد بعده. الكلام القديم بيفضل في الغرفة.
+async function setTopic(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text || '').trim().slice(0, 160);
+  if (!text) return { error: 'اكتب موضوع الغرفة' };
+  const last = await env.DB.prepare('SELECT COALESCE(MAX(id),0) AS m FROM messages').first();
+  await putSetting(env, 'topic', text);
+  await putSetting(env, 'context_from', String((last && last.m) || 0));
+  await bumpRev(env);
+  return { ok: true, topic: text };
 }
 
 // سياق جديد للبوتات: بيبدأوا من هنا ومش بيرجعوا لكلام قديم.
@@ -572,6 +716,7 @@ async function setKeys(env, request) {
   if (body.gemini) await putSetting(env, 'key_gemini', String(body.gemini).trim());
   if (body.groq) await putSetting(env, 'key_groq', String(body.groq).trim());
   const keys = await getKeys(env);
+  await bumpRev(env);
   return { ok: true, gemini: !!keys.gemini, groq: !!keys.groq };
 }
 
@@ -587,20 +732,18 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
       if (request.method === 'GET' && p === '/api/state') {
-        const payload = JSON.stringify(await getState(env, url));
-        const etag = 'W/"' + hashStr(payload) + '"';
+        const who = cleanName(url.searchParams.get('name'));
+        if (who) await touch(env, who, 'human');
+        const etag = 'W/"' + (await roomVersion(env)) + '"';
         if (request.headers.get('if-none-match') === etag) {
           return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } });
         }
-        return new Response(payload, {
-          status: 200,
-          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', etag },
-        });
+        return json(await getState(env, url), 200, { etag });
       }
       if (request.method === 'POST' && p === '/api/join') return json(await join(env, request));
       if (request.method === 'POST' && p === '/api/say') {
@@ -616,6 +759,7 @@ export default {
       if (request.method === 'POST' && p === '/api/bots') return json(await postBot(env, request));
       if (request.method === 'POST' && p === '/api/providers') return json(await postProvider(env, request));
       if (request.method === 'POST' && p === '/api/reseed') return json(await reseed(env));
+      if (request.method === 'POST' && p === '/api/topic') return json(await setTopic(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));
