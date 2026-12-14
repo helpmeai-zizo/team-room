@@ -264,7 +264,7 @@ async function getState(env, url) {
     .filter((r) => now - r.last_seen < 90000)
     .map((r) => ({ name: r.name, kind: r.kind }));
   // البوتات اللي في الروستر بس (البوت اللي اتشال ما يفضلش ظاهر كأنه موجود)
-  for (const b of roster) if (!online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
+  for (const b of roster) if (b.enabled && !online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
   return {
     messages: msgs.results.reverse(),
     hasMore: !!older,
@@ -470,6 +470,16 @@ async function askWithRetry(provider, bot, system, user, key, tries = 2) {
   throw last;
 }
 
+// جملة طويلة مشتركة بين ردين في نفس الجولة = تكرار. الغرفة مش مكان لبلاغ حالة متكرر.
+function sharesClause(a, b) {
+  const words = (x) => String(x || '').replace(/[\u064B-\u0652]/g, '').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase().split(' ').filter(Boolean);
+  const A = words(a), B = words(b);
+  if (A.length < 5 || B.length < 5) return false;
+  const joined = ' ' + B.join(' ') + ' ';
+  for (let i = 0; i + 5 <= A.length; i++) if (joined.includes(' ' + A.slice(i, i + 5).join(' ') + ' ')) return true;
+  return false;
+}
+
 // دور واحد لبوت.
 async function stepRound(env) {
   if (await isPaused(env)) return { idle: true, paused: true };
@@ -564,7 +574,21 @@ async function stepRound(env) {
     const text = String(parsed.body || '');
     const isPass = !text || /^PASS$/i.test(text);
     const claim = text.match(CLAIM_RE);
-    if (!isPass && !claim) break;
+    if (!isPass && !claim) {
+      if (!mustSpeak) {
+        const rb = await env.DB.prepare("SELECT body FROM messages WHERE kind = 'bot' AND id > ?").bind(lastHuman ? lastHuman.id : 0).all();
+        const hit = rb.results.find((m) => sharesClause(m.body, text));
+        if (hit) {
+          if (attempt < ATTEMPTS - 1) {
+            directive = 'الرد ده فيه جملة اتقالت في نفس الجولة: «' + String(hit.body).slice(0, 60) + '». قول حاجة مختلفة تمامًا، أو اكتب PASS.';
+            continue;
+          }
+          await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
+          return { ran: true, bot: bot.name, pass: true, repeated: true };
+        }
+      }
+      break;
+    }
     if (attempt === ATTEMPTS - 1) break;
     if (claim) directive = 'الجملة دي ممنوعة تمامًا: «' + claim[0] + '». أنت مش بتنفّذ الشغل وممنوع تدّعي إنك بدأت أو شغال أو هتخلص. أعد صياغة ردك: قول مين يعمل إيه وسيبه لمازن يكلّفه.';
     else if (mustSpeak) directive = 'لسه مطلوب منك تتكلم. اكتب ردك دلوقتي في جملة واحدة عن: ' + topic + '. ممنوع تكتب PASS.';
