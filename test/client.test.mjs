@@ -3,6 +3,18 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { ROOM_HTML } from '../src/page.js';
 
+// The page's own script must parse. A syntax error here leaves the join screen
+// standing and the whole app dead, which is exactly what shipped once.
+{
+  const scripts = [...ROOM_HTML.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  let parseError = '';
+  for (const code of scripts) {
+    try { new Function(code); } catch (e) { parseError = e.message; }
+  }
+  if (parseError) { console.error('FAIL  C0  the page script parses:', parseError); process.exitCode = 1; }
+  else console.log('PASS  C0  the page script parses');
+}
+
 const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(e));
 const jsdomErrors = [];
