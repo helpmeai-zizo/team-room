@@ -154,8 +154,11 @@ async function stepRound(env) {
   await addMessage(env, bot.name, 'bot', body);
   const now = new Date().toISOString();
   for (const title of newTasks.slice(0, 2)) {
+    const clean = title.slice(0, 200);
+    const dup = await env.DB.prepare("SELECT id FROM tasks WHERE status != 'done' AND title = ?").bind(clean).first();
+    if (dup) continue;
     await env.DB.prepare('INSERT INTO tasks (title, assignee, status, created_at, updated_at) VALUES (?, ?, \'open\', ?, ?)')
-      .bind(title.slice(0, 200), bot.name, now, now)
+      .bind(clean, bot.name, now, now)
       .run();
   }
   for (const id of dones.slice(0, 5)) {
@@ -197,8 +200,8 @@ async function setTaskStatus(env, request) {
 }
 
 async function setKeys(env, request) {
-  const code = request.headers.get('x-admin-code') || '';
-  const expected = env.ADMIN_CODE || '';
+  const code = String(request.headers.get('x-admin-code') || '').trim();
+  const expected = String(env.ADMIN_CODE || '').trim();
   if (!expected || code !== expected) return { error: 'كود الإدارة غلط' };
   const body = await request.json().catch(() => ({}));
   if (body.gemini) await putSetting(env, 'key_gemini', String(body.gemini).trim());
