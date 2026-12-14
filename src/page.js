@@ -550,7 +550,8 @@ export const ROOM_HTML = `<!doctype html>
       var prev=out[out.length-1];
       if(prev && m.kind==='bot' && prev.kind==='bot' && prev.sender===m.sender){
         var dt=Math.abs((Date.parse(m.created_at)||0)-(Date.parse(prev.created_at)||0));
-        if(dt<=10*60*1000 && nearSame(prev.body, m.body, 0.5, 3)){ prev.dup=(prev.dup||1)+1; prev.id=m.id; return; }
+        // بوت بيتكلم مرتين ورا بعض من غير حد بينهم = دور واحد، مش رسالتين.
+        if(dt<=10*60*1000){ prev.dup=(prev.dup||1)+1; prev.id=m.id; prev.body=m.body; prev.created_at=m.created_at; return; }
       }
       out.push({id:m.id,sender:m.sender,kind:m.kind,body:m.body,created_at:m.created_at,dup:1});
     });
