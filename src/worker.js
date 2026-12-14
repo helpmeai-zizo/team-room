@@ -33,6 +33,7 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS dedupe (k TEXT PRIMARY KEY, msg_id INTEGER NOT NULL, created_at TEXT NOT NULL)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, bot TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')"),
   ]);
@@ -225,6 +226,7 @@ async function getState(env, url) {
     lanes: lanes.results.filter((l) => !roster.some((b) => b.name === l.name)),
     topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
     steps: steps.results,
+    suggestions: (await env.DB.prepare("SELECT id, lane, bot, text FROM suggestions WHERE status = 'open' ORDER BY id DESC LIMIT 12").all()).results,
     roster: roster,
     providers: (await getProviders(env)).map((p) => ({ slug: p.slug, label: p.label, signup: p.signup, hasKey: !!keys[p.slug] })),
     maxBots: Math.max(2, Object.values(keys).filter(Boolean).length * 2),
@@ -472,6 +474,14 @@ async function stepRound(env) {
   }
   await clearProviderStalled(env, bot);
   const body = parsed.body, newTasks = parsed.tasks, dones = parsed.dones;
+  if (parsed.suggests && parsed.suggests.length) {
+    const sg = parsed.suggests[0];
+    if (sg.text) {
+      await env.DB.prepare("INSERT INTO suggestions (lane, bot, text, created_at) VALUES (?, ?, ?, ?)")
+        .bind(String(sg.lane || '').slice(0, 40), bot.name, sg.text, new Date().toISOString())
+        .run();
+    }
+  }
   if (body && !mustSpeak) {
     const why = await repeatedAsk(env, bot, body);
     if (why) {
@@ -593,6 +603,7 @@ async function postLane(env, request) {
 // القائد بيكلّف lane بمهمة بإيده: بتظهر على كارت الـ lane كشغل حالي.
 async function assignTask(env, request) {
   const body = await request.json().catch(() => ({}));
+  const sugId = parseInt(body.suggestId, 10) || 0;
   const lane = String(body.lane || '').trim().slice(0, 40);
   const text = String(body.text || '').trim().slice(0, 200);
   if (!lane || !text) return { error: 'لازم lane ونص المهمة' };
@@ -600,6 +611,8 @@ async function assignTask(env, request) {
   await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
     .bind(lane, 'كلّفه القائد: ' + text, new Date().toISOString())
     .run();
+  if (sugId) await env.DB.prepare("UPDATE suggestions SET status = 'taken' WHERE id = ?").bind(sugId).run();
+  await bumpRev(env);
   return { ok: true, lane, text };
 }
 

@@ -36,6 +36,10 @@ export function systemPrompt(bot, topic, directive) {
     '5) لو أخدت مهمة، اكتب سطرًا أخيرًا بالشكل: TASK: وصف قصير',
     '6) لو أنهيت مهمة في اللوحة، اكتب سطرًا أخيرًا بالشكل: DONE: رقم المهمة',
     '7) اكتب بنفس لغة آخر رسالة من مازن (عربي أو إنجليزي).',
+    '8) المسارات اللي فوق هي اللي بتشتغل. أنت مش بتنفّذ الشغل: أنت بتتكلم عنه، بترد على مازن، وبتقترح اللي بعده.',
+    '9) ممنوع تمامًا تقول إنك بدأت أو خلّصت أو شغال دلوقتي أو هتخلص بعد شويّة. ممنوع «هبدأ»، «شغال دلوقتي»، «خلال دقيقة»، «هبعتلك». لو في شغل محتاج يتعمل، قول مين يعمله وإيه هو، وسيبه لمازن يكلّفه.',
+    '10) ممنوع تقول أي حقيقة عن تقدّم الفيلم مش موجودة في شريط المسارات. لو الشريط بيقول «مستني»، يبقى مستني — مفيش دمج شغال ولا رندر خلص من عندك.',
+    '11) لو عندك اقتراح شغل، اكتبه في سطر أخير بالشكل: SUGGEST: اسم المسار — الاقتراح. ده اقتراح لمازن يوافق عليه، مش حاجة عملتها.',
   ];
   if (directive) lines.push('', directive);
   return lines.join('\n');
@@ -119,14 +123,22 @@ export async function askModel(provider, bot, system, user, key) {
 export function parseActions(text) {
   const tasks = [];
   const dones = [];
+  const suggests = [];
   const keep = [];
   for (const line of String(text || '').split('\n')) {
     const t = line.match(/^\s*\[?\s*TASK\s*[:：]\s*(.+?)\s*\]?\s*$/i);
     const d = line.match(/^\s*\[?\s*DONE\s*[:：]\s*#?\s*(\d+)\s*\]?\s*$/i);
+    const g = line.match(/^\s*\[?\s*SUGGEST\s*[:：]\s*(.+?)\s*\]?\s*$/i);
     if (t) tasks.push(t[1].trim());
     else if (d) dones.push(parseInt(d[1], 10));
-    else keep.push(line);
+    else if (g) {
+      const raw = g[1];
+      const m = raw.split(/\s*[—–]\s*/);
+      const lane = (m[0] || '').trim().slice(0, 40);
+      const body2 = (m.length > 1 ? m.slice(1).join(' — ') : raw).trim().slice(0, 200);
+      if (body2) suggests.push({ lane, text: body2 });
+    } else keep.push(line);
   }
   let body = keep.join('\n').replace(/\n?\s*PASS\s*$/i, '').trim();
-  return { body, tasks, dones };
+  return { body, tasks, dones, suggests };
 }

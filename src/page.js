@@ -191,6 +191,10 @@ border:1px solid transparent}
 .pill.done{background:rgba(55,217,155,.1);color:#79e8ba;border-color:rgba(55,217,155,.22)}
 .pill.stop{background:rgba(240,115,111,.1);color:#ff9d99;border-color:rgba(240,115,111,.24)}
 .pill.stall{background:rgba(240,180,92,.1);color:#f8c87c;border-color:rgba(240,180,92,.24)}
+.sug{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 0 10px;border-radius:12px;
+background:rgba(125,140,255,.08);border:1px solid rgba(125,140,255,.22)}
+.sug-t{flex:1;min-width:0;font-size:12.5px;line-height:1.7;color:var(--tx)}
+.sug-t b{font-weight:600;color:#b9c2ff}
 .step{display:flex;gap:10px;align-items:baseline;font-size:12.5px;line-height:1.7;
 padding:8px 0;border-bottom:1px solid rgba(255,255,255,.04);color:var(--tx2)}
 .step:last-child{border-bottom:0}
@@ -641,11 +645,14 @@ export const ROOM_HTML = `<!doctype html>
     var prev=$('laneTask'); var typed=prev?prev.value:''; var foc=prev&&document.activeElement===prev; var caret=foc?prev.selectionStart:0;
     var k=laneState(L);
     var steps=(s.steps||[]).filter(function(x){ return x.lane===name; }).slice(0,8);
+    var sug=(s.suggestions||[]).filter(function(x){ return x.lane===name; }).slice(0,2);
     $('lanePanel').innerHTML='<div class="grab"></div>'+
       '<h2>'+esc(L.name)+' <span class="pill '+k+'">'+(k==='stall'?'ساكت':esc(L.status))+'</span></h2>'+
       '<div class="sub">'+(L.now?esc(L.now):'مفيش تحديث لسه')+(L.now?' · '+ago(L.updated_at):'')+'</div>'+
       '<div class="row"><button class="btn '+(L.stopped?'primary':'ghost')+' sm" data-toggle="'+esc(L.name)+'" data-stop="'+(L.stopped?0:1)+'">'+(L.stopped?'تشغيل المسار':'إيقاف المسار')+'</button></div>'+
       '<div class="row"><input id="laneTask" placeholder="كلّفه بمهمة…"><button class="btn primary sm" data-assign="'+esc(L.name)+'">كلّف</button></div>'+
+      (sug.length?sug.map(function(x){ return '<div class="sug"><div class="sug-t"><b>مقترح من '+esc(x.bot)+'</b> '+esc(x.text)+'</div>'+
+        '<button class="btn primary sm" data-sug="'+x.id+'" data-sug-lane="'+esc(name)+'" data-sug-text="'+esc(x.text)+'">كلّفه</button></div>'; }).join(''):'')+
       '<div class="sep"></div><div class="sect">آخر خطواته</div>'+
       (steps.length?steps.map(function(x){ return '<div class="step"><span style="flex:1">'+esc(x.body)+'</span><span class="tm">'+hm(x.created_at)+'</span></div>'; }).join(''):'<div class="sub tight">مفيش خطوات منه لسه.</div>')+
       '<div class="row" style="margin-top:16px"><button class="btn ghost wide" id="closeLane">إغلاق</button></div>';
@@ -796,6 +803,8 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='topicBtn'||t.id==='topicEdit'){ return editTopic(); }
     if(t.id==='topicSave'){ return saveTopic(); }
     if(t.id==='topicCancel'){ return closeTopic(); }
+    var sg=t.closest('[data-sug]');
+    if(sg){ return post('/api/assign',{lane:sg.getAttribute('data-sug-lane'), text:sg.getAttribute('data-sug-text'), suggestId:Number(sg.getAttribute('data-sug'))}); }
     if(t.closest('[data-stall-assign]')){ var sn=$('stall').dataset.lane; if(sn){ openLane(sn); var si=$('laneTask'); if(si) si.focus(); } return; }
     if(t.closest('[data-stall-stop]')){ var sn2=$('stall').dataset.lane; if(sn2) return post('/api/lane',{lane:sn2, stopped:true}); }
     if(t.closest('#railBtn')) return toggleRail();
