@@ -53,6 +53,7 @@ async function seedRoom(env) {
       ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai', 'https://openrouter.ai/keys'],
       ['cerebras', 'Cerebras', 'https://api.cerebras.ai/v1', 'openai', 'https://cloud.cerebras.ai'],
       ['mistral', 'Mistral', 'https://api.mistral.ai/v1', 'openai', 'https://console.mistral.ai/api-keys'],
+      ['nvidia', 'NVIDIA', 'https://integrate.api.nvidia.com/v1', 'openai', 'https://build.nvidia.com'],
     ];
     for (const r of seed) {
       await env.DB.prepare('INSERT OR IGNORE INTO providers (slug, label, base_url, style, signup) VALUES (?, ?, ?, ?, ?)').bind(r[0], r[1], r[2], r[3], r[4]).run();

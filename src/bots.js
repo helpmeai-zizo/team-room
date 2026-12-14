@@ -14,6 +14,14 @@ export const BOTS = [
     model: 'openai/gpt-oss-120b',
     aliases: ['groq', 'جروك', 'جروكي'],
   },
+  {
+    id: 'nvidia',
+    name: 'نيمو',
+    provider: 'nvidia',
+    model: 'nvidia/nemotron-3-ultra-550b-a55b',
+    fallback: 'z-ai/glm-5.3-flash',
+    aliases: ['nvidia', 'نيمو', 'نيفيديا', 'نمرو'],
+  },
 ];
 
 export const MAX_TURNS = 4; // رسائل البوتات في كل جولة بعد رسالة بشرية
@@ -104,23 +112,31 @@ export async function askModel(provider, bot, system, user, key) {
     return parts.map((p) => p.text || '').join('').trim();
   }
   // أي مزوّد متوافق مع OpenAI: /chat/completions
-  const r = await fetch(base + '/chat/completions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-    signal: timeout,
-    body: JSON.stringify({
-      model: bot.model,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      temperature: 0.8,
-      max_tokens: 512,
-    }),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new ProviderError(r.status);
-  return ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
+  const post = async (model) => {
+    const r = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      signal: timeout,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        temperature: 0.8,
+        // نماذج التفكير تحتاج مساحة أكبر، وإلا رجع المحتوى فاضي (finish_reason: length)
+        max_tokens: 1200,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, j };
+  };
+  let res = await post(bot.model);
+  const fallback = bot.fallback || (BOTS.find((b) => b.name === bot.name) || {}).fallback;
+  if (!res.ok && res.status === 429 && fallback) res = await post(fallback);
+  if (!res.ok) throw new ProviderError(res.status);
+  // المحتوى فقط. reasoning_content لا يُعرض أبدًا.
+  return ((res.j.choices && res.j.choices[0] && res.j.choices[0].message && res.j.choices[0].message.content) || '').trim();
 }
 
 // البوت يعلن مهامه بسطور TASK: / DONE:

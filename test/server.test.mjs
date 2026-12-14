@@ -1,0 +1,255 @@
+// Server-side checks. Every case here failed on main (see REPORT.md for the output).
+// Run: node --experimental-sqlite test/server.test.mjs
+import { installFetch, makeRoom, queueModel, reply } from './harness.mjs';
+
+const uninstall = installFetch();
+const results = [];
+function check(id, what, expected, actual) {
+  const ok = JSON.stringify(expected) === JSON.stringify(actual);
+  results.push({ id, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${id}  ${what}`);
+  if (!ok) console.log(`        expected ${JSON.stringify(expected)} · got ${JSON.stringify(actual)}`);
+}
+
+const tick = async (R) => {
+  const req = new Request('https://room.test/api/tick', { method: 'POST', headers: { 'x-room-code': 'test-room-code' } });
+  return (await R.worker.fetch(req, R.env, R.ctx)).json();
+};
+async function seedRound(R, turns = 4) {
+  const now = new Date().toISOString();
+  await R.db.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
+  await R.db.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)').bind(turns, now).run();
+}
+const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen', body, client: 'c-main', ...extra });
+
+// 1 — the same tap delivered twice
+{
+  const R = await makeRoom();
+  const body = { name: 'Mazen', body: 'جرب كده', client: 'c-fixed', mid: 'm-1' };
+  await Promise.all([R.call('POST', '/api/say', body), R.call('POST', '/api/say', body)]);
+  check('S1', 'the same message delivered twice is written once', 1, R.db.q("SELECT id FROM messages WHERE kind='human'").length);
+}
+
+// 2 — a long message is not silently cut
+{
+  const R = await makeRoom();
+  const long = 'ا'.repeat(5000);
+  const res = await say(R, long);
+  const row = R.db.one("SELECT body FROM messages WHERE kind='human' ORDER BY id DESC LIMIT 1");
+  check('S2', 'a 5000-char message is stored whole', 5000, row.body.length);
+  check('S2b', 'a cut message is reported back to the page', 'truncated=false', 'truncated=' + res.json.truncated);
+}
+
+// 3 — provider 429: honest, visible, and it never touches a film lane
+{
+  const R = await makeRoom();
+  await seedRound(R, 2);
+  queueModel({ status: 429, body: { error: { code: 429, message: 'Quota exceeded for key AIzaSyFAKEKEY0123456789' } } });
+  await tick(R);
+  const lanes = R.db.q('SELECT name, status FROM lanes');
+  const film = ['المشية', 'الإضاءة', 'الخارجي', 'الدمج', 'الصوت', 'الرندر'];
+  check('S3', 'a 429 never marks a film lane', [], lanes.filter((l) => film.includes(l.name) && l.status !== 'مستني').map((l) => l.name));
+  check('S3b', 'a 429 marks the bot card so it is visible', 'واقف', (lanes.find((l) => l.name === 'جيميناي') || {}).status || 'no card');
+  const sys = R.db.q("SELECT body FROM messages WHERE kind='system'");
+  check('S3c', 'raw provider text (key fragment) never reaches the room', false, sys.some((m) => /AIzaSy/.test(m.body)));
+  check('S3d', 'the room says something honest about it', true, sys.some((m) => /429/.test(m.body)));
+  check('S3d2', 'and only once', 1, sys.filter((m) => /429/.test(m.body)).length);
+}
+
+// 3e — the bot card clears itself when the provider answers again
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel({ status: 429, body: { error: { code: 429 } } }, { ...reply.okGemini('رجعت') });
+  await tick(R);
+  await tick(R);
+  check('S3e', 'the bot card clears when the provider answers again', 'شغال', (R.db.q('SELECT name, status FROM lanes').find((l) => l.name === 'جيميناي') || {}).status);
+}
+
+// 3f — a missing key is explained in Arabic, not as an internal error string
+{
+  const R = await makeRoom();
+  R.env.GEMINI_API_KEY = '';
+  await seedRound(R, 2);
+  await tick(R);
+  const sys = R.db.q("SELECT body FROM messages WHERE kind='system'").map((m) => m.body);
+  check('S3f', 'a missing key is explained in Arabic', true, sys.some((m) => m.includes('مفيش مفتاح')));
+  check('S3g', 'no internal error string leaks into the room', false, sys.some((m) => /no key for/.test(m)));
+}
+
+// 4 — two drivers at once (cron + the open page) must not double up on a turn
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel({ delay: 80, ...reply.okGemini('أول') }, { delay: 80, ...reply.okOpenAI('تاني') });
+  await Promise.all([tick(R), tick(R)]);
+  check('S4', 'two simultaneous ticks take two different turns', ['جيميناي', 'جروق'],
+    R.db.q("SELECT sender FROM messages WHERE kind='bot' ORDER BY id").map((m) => m.sender));
+}
+
+// 4b — four drivers at once, four turns, four different bots in order
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel({ delay: 40, ...reply.okGemini('أ') }, { delay: 40, ...reply.okOpenAI('ب') }, { delay: 40, ...reply.okOpenAI('ج') }, { delay: 40, ...reply.okGemini('د') });
+  await Promise.all([tick(R), tick(R), tick(R), tick(R)]);
+  const bots = R.db.q("SELECT sender FROM messages WHERE kind='bot' ORDER BY id").map((m) => m.sender);
+  check('S4b', 'four simultaneous ticks take four turns, in roster order', ['جيميناي', 'جروق', 'نيمو', 'جيميناي'], bots);
+  check('S4c', 'and the round is finished', 0, R.db.one('SELECT turns_left FROM rounds WHERE id=1').turns_left);
+}
+
+// 5 — a dead network call gives its turn back
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  const before = R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left;
+  queueModel('throw');
+  await tick(R);
+  check('S5', 'a dead network call does not shorten the round', before, R.db.one('SELECT turns_left FROM rounds WHERE active=1').turns_left);
+}
+
+// 6 — older messages are not silently dropped
+{
+  const R = await makeRoom();
+  for (let i = 0; i < 130; i++) await say(R, 'رسالة ' + i);
+  const s = await R.state();
+  check('S6', 'state says there is more above the 120 it returns', true, s.hasMore);
+  check('S6b', 'the page can page backwards', 120, (await R.state('?before=' + s.oldestId)).messages.length);
+}
+
+// 7 — polling is cheap
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('Mazen','human','ابدأ',?)").bind(new Date().toISOString()).run();
+  const st1 = await R.call('GET', '/api/state?name=Mazen');
+  const etag = st1.headers.get('etag');
+  const seen = R.db.q('SELECT last_seen FROM presence WHERE name=?', 'Mazen')[0].last_seen;
+  const st2 = await R.call('GET', '/api/state?name=Mazen', undefined, { 'if-none-match': etag });
+  const again = R.db.q('SELECT last_seen FROM presence WHERE name=?', 'Mazen')[0].last_seen;
+  check('S7', 'an unchanged poll is answered 304 with no body', 304, st2.status);
+  check('S7b', 'an unchanged poll sends no body', 0, st2.text.length);
+  check('S7c', 'a poll does not rewrite presence every 2.5s', 'no-write', again === seen ? 'no-write' : 'wrote');
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('جيميناي','bot','تمام',?)").bind(new Date().toISOString()).run();
+  check('S7d', 'a changed room gets a fresh body', 200, (await R.call('GET', '/api/state', undefined, { 'if-none-match': etag })).status);
+}
+
+// 8 — the room code gate still holds on every guarded endpoint
+{
+  const R = await makeRoom();
+  const paths = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed'];
+  const open = [];
+  for (const p of paths) {
+    const req = new Request('https://room.test' + p, { method: p === '/api/state' ? 'GET' : 'POST', headers: { 'x-room-code': 'wrong' } });
+    const res = await R.worker.fetch(req, R.env, R.ctx);
+    if (res.status !== 401) open.push(p + '=' + res.status);
+  }
+  check('S8', 'a wrong room code gets 401 everywhere', [], open);
+}
+
+// 9 — a stopped lane stays stopped while it is posting
+{
+  const R = await makeRoom();
+  await R.call('POST', '/api/lane', { lane: 'الإضاءة', stopped: true });
+  const res = await R.call('POST', '/api/lane', { lane: 'الإضاءة', status: 'شغال', now: 'بسترندر' });
+  const lane = R.db.q('SELECT name, status, stopped FROM lanes').find((l) => l.name === 'الإضاءة');
+  check('S9', 'a stopped lane refuses a posting update', false, res.json.ok);
+  check('S9b', 'a stopped lane stays stopped', 1, lane.stopped);
+}
+
+// 10 — a bot deleted mid-round does not break the round
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  await R.call('POST', '/api/bots', { remove: 1 });
+  queueModel({ ...reply.okOpenAI('لسه هنا') });
+  const res = await tick(R);
+  check('S10', 'the round carries on with the bot that is left', true, res.ran === true && res.bot === 'جروق');
+  check('S10b', 'no system error was posted', 0, R.db.q("SELECT id FROM messages WHERE kind='system' AND body LIKE '%⚠️%'").length);
+  const s10 = await R.state();
+  check('S10c', 'a deleted bot no longer shows as present', false, s10.online.some((o) => o.name === 'جيميناي'));
+}
+
+// 11 — the "stop" word still stops the round
+{
+  const R = await makeRoom();
+  await say(R, 'ابدأ');
+  R.waits.length = 0;
+  const res = await say(R, 'خلاص وقف');
+  check('S11', 'وقف still ends the round', true, res.json.stopped === true);
+  check('S11b', 'and says so in the room', true, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('وقفت البوتات')));
+}
+
+// 12 — a cold start does not rewrite the room
+{
+  const R = await makeRoom();
+  await R.db.prepare("DELETE FROM lanes WHERE name = 'الصوت'").run();
+  R.db.sqlLog.length = 0;
+  const { default: worker2 } = await import('../src/worker.js?cold=1'); // fresh module = fresh isolate
+  const env2 = { ...R.env };
+  await worker2.fetch(new Request('https://room.test/api/state', { headers: { 'x-room-code': 'test-room-code' } }), env2, { waitUntil() {} });
+  check('S12', 'a deleted lane stays deleted after a cold start', 0, R.db.q("SELECT id FROM lanes WHERE name='الصوت'").length);
+  check('S12b', 'a cold start does not re-insert the film lanes', 0, R.db.sqlLog.filter((q) => /INSERT OR IGNORE INTO lanes/i.test(q)).length);
+}
+
+// 13 — a bot he calls by name must answer
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('Mazen','human','جيمناي، إيه رأيك في إضاءة الفصل؟', ?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('PASS'), reply.okGemini('الإضاءة محتاجة نور أدفأ شوية في الفصل.'));
+  await tick(R);
+  check('S13', 'a bot he calls by name does not pass its turn', 1, R.db.q("SELECT id FROM messages WHERE kind='bot' AND sender='جيميناي'").length);
+}
+
+// 14 — a bot that has passed twice is not gagged by the anti-repeat rule
+{
+  const R = await makeRoom();
+  const now = new Date().toISOString();
+  const ins = (sn, k, b) => R.db.prepare('INSERT INTO messages (sender, kind, body, created_at) VALUES (?,?,?,?)').bind(sn, k, b, now).run();
+  await ins('Mazen', 'human', 'ابدأ');
+  await ins('جيميناي', 'bot', 'الإضاءة محتاجة نور أدفأ شوية في الفصل.');
+  await ins('النظام', 'system', '… جيميناي مرّر الدور');
+  await ins('النظام', 'system', '… جيميناي مرّر الدور');
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('الإضاءة محتاجة نور أدفأ شوية في الفصل.'));
+  await tick(R);
+  check('S14', 'after two passes the bot speaks even if it repeats itself', 2, R.db.q("SELECT id FROM messages WHERE kind='bot' AND sender='جيميناي'").length);
+}
+
+// 15 — a bot proposes work instead of claiming it
+{
+  const R = await makeRoom();
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('الدمج مستني العربيات. الأفضل حد يبدأ الدمج بعد ما تتوفر.\nSUGGEST: الدمج — ابدأ دمج المشية مع العربيات'));
+  await tick(R);
+  check('S15', 'a suggestion lands as a proposal, not as work', 1, R.db.q("SELECT id FROM suggestions WHERE status='open'").length);
+  check('S15b', 'the SUGGEST line is not shown as chat text', 0, R.db.q("SELECT id FROM messages WHERE body LIKE '%SUGGEST%'").length);
+}
+
+// 16 — a bot may not claim it is doing the work
+{
+  const R = await makeRoom();
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('الدمج شغال دلوقتي وهخلصه خلال دقيقة.'),
+             reply.okGemini('الدمج مستني العربيات. الأفضل حد يبدأه بعد ما تتوفر.'));
+  await tick(R);
+  const said = R.db.one("SELECT body FROM messages WHERE kind='bot' ORDER BY id DESC LIMIT 1");
+  check('S16', 'a claim of work is retried, and the clean rewrite is what lands', true,
+    !!said && said.body.indexOf('شغال دلوقتي') === -1);
+}
+
+// 17 — if it claims twice, it stays silent rather than lie
+{
+  const R = await makeRoom();
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('هبدأ الدمج حالًا وهبعتلك النتيجة.'),
+             reply.okGemini('هبدأ الدمج حالًا وهبعتلك النتيجة.'));
+  await tick(R);
+  check('S17', 'a bot that will not stop claiming work says nothing', 0,
+    R.db.q("SELECT id FROM messages WHERE kind='bot'").length);
+}
+
+uninstall();
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);
