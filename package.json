@@ -4,8 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "test": "node --experimental-sqlite test/server.test.mjs && node test/client.test.mjs"
+    "deploy": "node scripts/predeploy.mjs && npx wrangler deploy",
+    "test": "node --experimental-sqlite test/server.test.mjs && node test/client.test.mjs",
+    "predeploy": "node scripts/predeploy.mjs"
   },
   "devDependencies": {
     "jsdom": "^31.3.0",

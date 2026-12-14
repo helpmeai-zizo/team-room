@@ -451,7 +451,7 @@ export const ROOM_HTML = `<!doctype html>
     st.note = msg; st.noteUntil = Date.now() + (ms || 8000);
     var el=$('typing'); if(el) el.innerHTML='<span>'+esc(msg)+'</span>';
   }
-  function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; }
+  function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; document.body.classList.remove('booting'); }
 
   function railSum(s){
     var lanes=s.lanes||[];
@@ -757,6 +757,8 @@ export const ROOM_HTML = `<!doctype html>
     }).catch(function(){
       st.fails++;
       $('conn').classList.remove('on');
+      // الصفحة مش بتسكت: لو ماقدرتش تدخل، بتقول.
+      if(!st.booted && st.fails>=2){ gate('مش قادر أوصل بالغرفة دلوقتي. جرّب تحديث الصفحة.'); return; }
       if(st.booted && st.fails>=2){ $('netbar').classList.remove('hidden'); }
     });
   }
