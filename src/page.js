@@ -1,64 +1,270 @@
 // واجهة الغرفة: الدردشة هي الباب، وفوقها شريط حالة رفيع لكل lane.
+// التصميم: خط عربي واحد (IBM Plex Sans Arabic) بمقاسات مقصودة، سطح داكن هادي،
+// عمق من حدود وظلال مش من ألوان كتير، وحركة صغيرة على قدها.
 const STYLE = `
-:root{--bg:#080c16;--panel:#0f1729;--panel2:#16213a;--panel3:#1b2847;--text:#eaf0ff;--muted:#8b9ac0;--accent:#5b8cff;--ok:#2ecc71;--warn:#ffb84d;--idle:#7c8bb0;--bad:#ff6b6b;--line:#1d2a47}
+:root{
+--bg:#07090e;--s1:#0b1017;--s2:#111823;--s3:#17202e;
+--line:rgba(255,255,255,.065);--line2:rgba(255,255,255,.11);
+--tx:#e8edf6;--tx2:#94a0b4;--tx3:#5f6a7d;
+--ac:#7d8cff;--ac2:#5a6bff;
+--ok:#37d99b;--wk:#6aa8ff;--wn:#f0b45c;--bd:#f0736f;--id:#586479;
+--r1:10px;--r2:14px;--r3:18px;--r4:22px;
+--e:cubic-bezier(.2,.7,.3,1);--d:.22s;
+--sh1:0 1px 2px rgba(0,0,0,.45);
+--sh2:0 10px 30px -14px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.03);
+--sh3:0 30px 80px -24px rgba(0,0,0,.85);
+--f:"IBM Plex Sans Arabic",system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;
+}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;height:100%}
-body{background:radial-gradient(900px 420px at 85% -10%,#16264f 0%,var(--bg) 62%);color:var(--text);font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;direction:rtl;-webkit-font-smoothing:antialiased}
+html{color-scheme:dark}
+body{background:var(--bg);color:var(--tx);font-family:var(--f);direction:rtl;
+-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow:hidden}
+body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+background:radial-gradient(920px 520px at 100% -14%,rgba(90,107,255,.15),transparent 62%),
+radial-gradient(680px 420px at 0% 112%,rgba(55,217,155,.05),transparent 60%)}
+::selection{background:rgba(125,140,255,.32)}
+:focus-visible{outline:2px solid rgba(125,140,255,.75);outline-offset:2px}
 .hidden{display:none!important}
-.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(5,8,16,.94);z-index:60}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px;width:100%;max-width:380px;box-shadow:0 24px 70px rgba(0,0,0,.5)}
-.card h1{margin:0 0 8px;font-size:22px}
-.card p{margin:0 0 12px;color:var(--muted);font-size:13.5px;line-height:1.7}
-.card input{width:100%;padding:12px 13px;border-radius:13px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:16px;margin-bottom:9px;font-family:inherit}
-.card button{width:100%;padding:12px;border-radius:13px;border:0;background:linear-gradient(180deg,#6b97ff,#4a78f0);color:#fff;font-size:16px;font-weight:700;font-family:inherit}
-.hint{font-size:12px!important;color:var(--muted);margin-top:10px!important}
-#app{display:flex;flex-direction:column;height:100dvh;max-width:720px;margin:0 auto;width:100%}
-header{padding:10px 12px 6px;border-bottom:1px solid var(--line);background:rgba(8,12,22,.9);backdrop-filter:blur(10px)}
-.title{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.title h1{font-size:16px;margin:0;font-weight:800}
-.dot{width:8px;height:8px;border-radius:50%;background:#4a5570}
-.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.hbtn{margin-inline-start:auto;font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-family:inherit}
-.hbtn.on{background:#4a3a12;color:#ffd479;border-color:#6b551c}
-.strip{display:flex;flex-direction:column;gap:1px}
-.lrow{display:flex;align-items:center;gap:6px;font-size:11.5px;padding:3px 2px;line-height:1.35}
-.lrow .ld{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--idle)}
-.lrow .ln{font-weight:700;white-space:nowrap}
-.lrow .lw{flex:1;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lrow .la{color:#5f6f95;font-size:10px;white-space:nowrap}
-.lrow.work .ld{background:var(--accent);box-shadow:0 0 7px var(--accent)}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:.005em}
+
+/* ── أزرار ───────────────────────────────────────────── */
+.btn{font-family:var(--f);font-size:14px;font-weight:600;line-height:1.2;border-radius:12px;
+border:1px solid transparent;padding:9px 14px;cursor:pointer;color:var(--tx);background:var(--s3);
+transition:transform .12s var(--e),background var(--d) var(--e),border-color var(--d) var(--e),color var(--d) var(--e),opacity var(--d) var(--e)}
+.btn:active{transform:scale(.985)}
+.btn.primary{background:linear-gradient(180deg,#8290ff,#5a6bff);color:#fff;border-color:rgba(255,255,255,.13);box-shadow:0 6px 18px -9px rgba(90,107,255,.95)}
+.btn.primary:hover{background:linear-gradient(180deg,#8f9cff,#6374ff)}
+.btn.ghost{background:rgba(255,255,255,.035);border-color:var(--line);color:var(--tx2)}
+.btn.ghost:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+.btn.danger{background:rgba(240,115,111,.09);border-color:rgba(240,115,111,.28);color:#ff9d99}
+.btn.sm{font-size:12.5px;padding:8px 12px;border-radius:10px}
+.btn.wide{width:100%;padding:12px;font-size:15px;border-radius:13px}
+.btn.on{background:rgba(240,180,92,.13);border-color:rgba(240,180,92,.38);color:#f8c87c}
+.btn:disabled{opacity:.4;cursor:default}
+.icon-btn{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);
+background:rgba(255,255,255,.03);color:var(--tx2);font-size:15px;display:grid;place-items:center;cursor:pointer;
+transition:background var(--d) var(--e),color var(--d) var(--e)}
+.icon-btn:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+
+/* ── بوابة الدخول ────────────────────────────────────── */
+.gate{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:22px;background:var(--bg)}
+.gate-card{width:100%;max-width:352px;background:var(--s1);border:1px solid var(--line2);
+border-radius:var(--r4);padding:26px 22px 22px;box-shadow:var(--sh3);animation:up .3s var(--e)}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.brand h1{font-size:15px}
+.mark{width:30px;height:30px;border-radius:9px;flex:0 0 auto;display:grid;place-items:center;
+background:linear-gradient(180deg,#8290ff,#5a6bff);color:#fff;font-size:14px;font-weight:700;
+box-shadow:0 6px 16px -8px rgba(90,107,255,.9)}
+.gate-card .brand{margin-bottom:14px}
+.gate-card .brand h1{font-size:18px}
+.gate-sub{margin:0 0 20px;font-size:12.5px;line-height:1.8;color:var(--tx2)}
+.field{display:block;margin-bottom:13px}
+.field>span{display:block;font-size:12px;font-weight:500;color:var(--tx2);margin-bottom:6px}
+.field input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);
+background:var(--s2);color:var(--tx);font-size:16px;font-family:var(--f);outline:none;
+transition:border-color var(--d) var(--e),box-shadow var(--d) var(--e)}
+.field input::placeholder{color:var(--tx3)}
+.field input:focus{border-color:rgba(125,140,255,.55);box-shadow:0 0 0 3px rgba(125,140,255,.14)}
+.gate-msg{margin:12px 0 0;font-size:12.5px;line-height:1.7;color:#ff9d99;min-height:18px}
+
+/* ── الهيكل ──────────────────────────────────────────── */
+#app{position:relative;z-index:1;display:flex;flex-direction:column;height:100dvh;
+max-width:760px;margin:0 auto;width:100%}
+.top{flex:0 0 auto;background:rgba(7,9,14,.9);backdrop-filter:blur(16px);
+border-bottom:1px solid var(--line);padding:7px 12px 0}
+.bar{display:flex;align-items:center;gap:10px;padding:2px 1px 8px;min-height:44px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--id);flex:0 0 auto;
+transition:background var(--d) var(--e),box-shadow var(--d) var(--e)}
+.dot.on{background:var(--ok);box-shadow:0 0 10px rgba(55,217,155,.65)}
+.bar-actions{margin-inline-start:auto;display:flex;gap:6px;align-items:center}
+
+/* ── شريط المسارات ───────────────────────────────────── */
+.rail-head{display:flex;align-items:center;justify-content:space-between;padding:3px 2px 5px}
+.rail-title{font-size:10.5px;font-weight:600;letter-spacing:.06em;color:var(--tx3)}
+.rail-sum{font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.strip{display:flex;flex-direction:column;gap:1px;max-height:36vh;overflow-y:auto;
+padding:0 0 7px;scrollbar-width:thin}
+.lrow{display:grid;grid-template-columns:9px minmax(52px,auto) 1fr auto;align-items:center;gap:9px;
+padding:5px 7px;border-radius:9px;cursor:pointer;
+transition:background var(--d) var(--e)}
+.lrow:hover{background:rgba(255,255,255,.04)}
+.ld{width:8px;height:8px;border-radius:50%;background:var(--id);transition:background var(--d) var(--e)}
+.ln{font-size:12.5px;font-weight:600;color:var(--tx);white-space:nowrap;line-height:1.6}
+.lw{font-size:12px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.6}
+.la{font-size:10.5px;color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.lrow.work .ld{background:var(--wk);box-shadow:0 0 0 3px rgba(106,168,255,.13);animation:breathe 3.2s var(--e) infinite}
 .lrow.done .ld{background:var(--ok)}
-.lrow.stop .ld{background:var(--bad)}
-.lrow.stall .ld{background:var(--warn)}
-.messages{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
-.msg{max-width:88%;padding:8px 11px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:14.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
-.msg .meta{font-size:10.5px;color:var(--muted);margin-bottom:2px}
-.msg.me{align-self:flex-start;background:#1a2a52;border-color:#2c4275}
-.msg.bot{align-self:flex-end}
-.msg.bot.gem{border-color:rgba(62,166,255,.4)}
-.msg.bot.groq{border-color:rgba(255,157,77,.4)}
-.msg.sys{align-self:center;background:transparent;border:0;color:var(--muted);font-size:11.5px;text-align:center}
-.typing{font-size:11.5px;color:var(--muted);padding:0 12px 4px}
-footer{border-top:1px solid var(--line);padding:7px 10px calc(9px + env(safe-area-inset-bottom));background:rgba(8,12,22,.94)}
-.composer{display:flex;gap:7px;align-items:flex-end}
-.composer textarea{flex:1;resize:none;max-height:100px;padding:10px 12px;border-radius:15px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:16px;font-family:inherit;line-height:1.45}
-.composer button{padding:10px 15px;border-radius:15px;border:0;background:linear-gradient(180deg,#6b97ff,#4a78f0);color:#fff;font-size:14.5px;font-weight:700;font-family:inherit}
-.sheet{position:fixed;inset:0;background:rgba(4,7,14,.72);z-index:40;display:flex;align-items:flex-end;justify-content:center}
-.sheet .panel{width:100%;max-width:720px;max-height:82vh;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px}
-.sheet h2{margin:0 0 10px;font-size:16px}
-.sheet .row{display:flex;gap:7px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-.sheet .row input{flex:1;min-width:80px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:14px;font-family:inherit}
-.sheet .row select{padding:9px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:13px;font-family:inherit}
-.sheet button.act{padding:8px 12px;border-radius:11px;border:0;background:linear-gradient(180deg,#6b97ff,#4a78f0);color:#fff;font-size:13px;font-weight:700;font-family:inherit}
-.sheet button.ghost{padding:7px 11px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:12.5px;font-family:inherit}
-.sheet .pill{font-size:11px;padding:3px 9px;border-radius:999px;font-weight:700}
-.pill.work{background:#12345a;color:#7fc4ff}.pill.wait{background:#2a2f47;color:#a9b6d8}
-.pill.done{background:#123a24;color:#7ee2a8}.pill.stop{background:#3a1a1a;color:#ff9b9b}
-.pill.stall{background:#3a2a12;color:#ffc078}
-.sheet .sub{font-size:12px;color:var(--muted);margin:6px 0 12px;line-height:1.6}
-.sheet .sep{height:1px;background:var(--line);margin:12px 0}
-.step{font-size:12.5px;padding:6px 0;border-bottom:1px dashed rgba(45,62,100,.5);line-height:1.5}
-.step .tm{color:var(--muted);font-size:10.5px}
+.lrow.stop .ld{background:var(--bd)}
+.lrow.stop .ln{color:var(--tx2)}
+.lrow.stall .ld{background:var(--wn)}
+.lrow.stall .lw{color:#d9a45f}
+.rail-empty{display:flex;align-items:center;gap:8px;padding:9px 8px;font-size:12px;color:var(--tx3)}
+.rail-empty .dash{flex:1;height:1px;background:var(--line)}
+
+/* ── الرسايل ─────────────────────────────────────────── */
+.messages{flex:1;min-height:0;overflow-y:auto;padding:16px 14px 8px;
+display:flex;flex-direction:column;gap:11px;scrollbar-width:thin;overscroll-behavior:contain}
+.msg{max-width:86%;font-size:14.5px;line-height:1.78;word-break:break-word;animation:msgIn .26s var(--e) both}
+.msg .meta{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx3);margin:0 5px 4px}
+.msg .meta b{font-size:11.5px;font-weight:600;color:var(--tx2)}
+.msg .bubble{padding:9px 12px;border-radius:16px;border:1px solid var(--line);
+background:var(--s2);box-shadow:var(--sh1);white-space:pre-wrap}
+.msg.me{align-self:flex-start;display:flex;flex-direction:column;align-items:flex-start}
+.msg.me .bubble{border-top-right-radius:6px;background:#18213c;border-color:rgba(125,140,255,.26)}
+.msg.me .meta b{color:#a9b4ff}
+.msg.bot{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end}
+.msg.bot .bubble{border-top-left-radius:6px}
+.msg.bot.gem .meta b{color:#8fb6ff}
+.msg.bot.groq .meta b{color:#efb45f}
+.msg.sys{align-self:center;max-width:92%;text-align:center;font-size:11px;line-height:1.7;
+color:var(--tx3);padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.028);
+border:1px solid rgba(255,255,255,.04)}
+.msg .tm{font-variant-numeric:tabular-nums}
+
+/* فاضي / تحميل / خطأ */
+.empty{margin:auto;text-align:center;padding:30px 20px;max-width:290px;animation:msgIn .3s var(--e) both}
+.empty .glyph{width:46px;height:46px;margin:0 auto 14px;border-radius:15px;border:1px solid var(--line2);
+display:grid;place-items:center;font-size:17px;color:var(--tx3);background:var(--s1);box-shadow:var(--sh2)}
+.empty h3{font-size:14.5px;margin-bottom:7px;color:var(--tx)}
+.empty p{margin:0;font-size:12.5px;line-height:1.8;color:var(--tx3)}
+.sk{background:linear-gradient(90deg,rgba(255,255,255,.035),rgba(255,255,255,.075),rgba(255,255,255,.035));
+background-size:220% 100%;animation:sk 1.5s linear infinite;border-radius:9px}
+.sk-row{height:22px;margin:3px 7px;border-radius:8px}
+.sk-msg{height:56px;max-width:70%;border-radius:16px}
+.sk-msg.me{align-self:flex-start}.sk-msg.bot{align-self:flex-end}
+.netbar{display:flex;align-items:center;gap:10px;padding:8px 14px;font-size:12px;
+color:#f8c87c;background:rgba(240,180,92,.08);border-bottom:1px solid rgba(240,180,92,.2)}
+.netbar .btn{margin-inline-start:auto}
+
+/* ── الكتابة ─────────────────────────────────────────── */
+.typing{flex:0 0 auto;display:flex;align-items:center;gap:7px;min-height:20px;
+padding:0 16px 6px;font-size:11.5px;color:var(--tx3)}
+.dots{display:inline-flex;gap:3px;align-items:center}
+.dots i{width:4px;height:4px;border-radius:50%;background:var(--tx2);animation:blink 1.25s infinite}
+.dots i:nth-child(2){animation-delay:.16s}.dots i:nth-child(3){animation-delay:.32s}
+
+/* ── الكومبوزر ───────────────────────────────────────── */
+.composer-wrap{flex:0 0 auto;border-top:1px solid var(--line);
+background:rgba(7,9,14,.9);backdrop-filter:blur(14px);
+padding:8px 12px calc(10px + env(safe-area-inset-bottom))}
+.composer{display:flex;gap:8px;align-items:flex-end}
+.composer textarea{flex:1;resize:none;max-height:120px;padding:11px 14px;border-radius:16px;
+border:1px solid var(--line2);background:var(--s2);color:var(--tx);font-size:16px;line-height:1.5;
+font-family:var(--f);outline:none;transition:border-color var(--d) var(--e),box-shadow var(--d) var(--e)}
+.composer textarea::placeholder{color:var(--tx3)}
+.composer textarea:focus{border-color:rgba(125,140,255,.5);box-shadow:0 0 0 3px rgba(125,140,255,.13)}
+.composer .btn{padding:11px 16px;border-radius:16px;font-size:14px}
+
+/* ── الشيت ───────────────────────────────────────────── */
+.sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
+background:rgba(3,5,9,.62);backdrop-filter:blur(3px);animation:fade .2s var(--e) both}
+.sheet .panel{width:100%;max-width:760px;max-height:86vh;overflow-y:auto;background:var(--s1);
+border:1px solid var(--line2);border-bottom:0;border-radius:var(--r4) var(--r4) 0 0;
+padding:8px 18px calc(22px + env(safe-area-inset-bottom));box-shadow:var(--sh3);
+animation:up .26s var(--e) both;scrollbar-width:thin}
+.grab{width:38px;height:4px;border-radius:99px;background:rgba(255,255,255,.16);margin:2px auto 14px}
+.panel h2{font-size:15.5px;display:flex;align-items:center;gap:8px}
+.sub{font-size:12px;color:var(--tx2);line-height:1.8;margin:6px 0 14px}
+.sub.tight{margin:0}
+.sep{height:1px;background:var(--line);margin:16px 0}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:9px;flex-wrap:wrap}
+.row input{flex:1;min-width:90px;padding:10px 12px;border-radius:11px;border:1px solid var(--line2);
+background:var(--s2);color:var(--tx);font-size:14px;font-family:var(--f);outline:none}
+.row input::placeholder{color:var(--tx3)}
+.row input:focus{border-color:rgba(125,140,255,.5)}
+.row select{padding:10px;border-radius:11px;border:1px solid var(--line2);background:var(--s2);
+color:var(--tx);font-size:13px;font-family:var(--f);outline:none}
+.pill{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:999px;white-space:nowrap;
+border:1px solid transparent}
+.pill.work{background:rgba(106,168,255,.12);color:#9cc7ff;border-color:rgba(106,168,255,.22)}
+.pill.wait{background:rgba(255,255,255,.05);color:var(--tx2);border-color:var(--line)}
+.pill.done{background:rgba(55,217,155,.1);color:#79e8ba;border-color:rgba(55,217,155,.22)}
+.pill.stop{background:rgba(240,115,111,.1);color:#ff9d99;border-color:rgba(240,115,111,.24)}
+.pill.stall{background:rgba(240,180,92,.1);color:#f8c87c;border-color:rgba(240,180,92,.24)}
+.step{display:flex;gap:10px;align-items:baseline;font-size:12.5px;line-height:1.7;
+padding:8px 0;border-bottom:1px solid rgba(255,255,255,.04);color:var(--tx2)}
+.step:last-child{border-bottom:0}
+.step .tm{font-size:10.5px;color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.sect{font-size:10.5px;font-weight:600;letter-spacing:.06em;color:var(--tx3);margin:0 0 9px}
+.who{width:28px;height:28px;border-radius:9px;flex:0 0 auto;display:grid;place-items:center;
+font-size:12px;font-weight:700;background:rgba(255,255,255,.05);color:var(--tx2);border:1px solid var(--line)}
+.who.ac{background:rgba(125,140,255,.16);color:#b9c2ff;border-color:rgba(125,140,255,.26)}
+.who.on{background:rgba(55,217,155,.14);color:#7ee8bc;border-color:rgba(55,217,155,.24)}
+.card-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.04)}
+.card-row:last-child{border-bottom:0}
+.card-row .nm{font-size:13px;font-weight:600;color:var(--tx)}
+.card-row .mt{font-size:11px;color:var(--tx3);line-height:1.5}
+.card-row .acts{margin-inline-start:auto;display:flex;gap:6px;align-items:center}
+.ok-key{font-size:11px;color:#79e8ba}
+
+/* ── حركة ────────────────────────────────────────────── */
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes up{from{opacity:.5;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes msgIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@keyframes sk{from{background-position:220% 0}to{background-position:-220% 0}}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px rgba(106,168,255,.1)}50%{box-shadow:0 0 0 5px rgba(106,168,255,.22)}}
+@keyframes blink{0%,80%,100%{opacity:.22}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ── شاشات أوسع ─────────────────────────────────────── */
+@media (min-width:620px){
+  .strip{display:grid;grid-template-columns:1fr 1fr;gap:1px 14px;max-height:none}
+  .messages{padding:20px 22px 10px}
+  .msg{max-width:74%}
+  .top{padding:9px 18px 0}
+  .composer-wrap{padding:10px 18px calc(12px + env(safe-area-inset-bottom))}
+}
+@media (min-width:900px){
+  #app{max-width:820px;border-inline:1px solid var(--line);background:rgba(255,255,255,.012)}
+  .sheet .panel{max-width:820px;border-radius:var(--r4);margin-bottom:24px;border-bottom:1px solid var(--line2)}
+  .sheet{align-items:center}
+}
+
+/* صفحة الإدارة */
+.card{background:var(--s1);border:1px solid var(--line2);border-radius:var(--r4);padding:22px;box-shadow:var(--sh3)}
+.wrap{max-width:520px;margin:0 auto}
+label{display:block;font-size:12.5px;color:var(--tx2);margin:14px 0 6px}
+.wrap input{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);
+background:var(--s2);color:var(--tx);font-size:15px;font-family:var(--f);outline:none}
+.wrap button{margin-top:16px;width:100%;padding:13px;border-radius:13px;border:0;
+background:linear-gradient(180deg,#8290ff,#5a6bff);color:#fff;font-size:15px;font-weight:600;font-family:var(--f)}
+.wrap h1{font-size:19px;margin-bottom:6px}
+.wrap p{font-size:12.5px;line-height:1.8;color:var(--tx2);margin:0}
+#msg{margin-top:14px;font-size:13px;color:var(--tx2);line-height:1.8}
+`;
+
+const STYLE_EXTRA = `
+/* شريط المسارات: سطر ملخص دايمًا، والقايمة بتتفتح بالضغط */
+.rail{display:flex;align-items:center;gap:9px;width:100%;padding:7px 7px;background:none;border:0;
+color:inherit;font-family:inherit;cursor:pointer;border-radius:10px;text-align:start;
+transition:background var(--d) var(--e)}
+.rail:hover{background:rgba(255,255,255,.035)}
+.rail:active{background:rgba(255,255,255,.06)}
+.rail-dots{display:flex;gap:4px;align-items:center;flex:0 0 auto}
+.rail-dots i{width:6px;height:6px;border-radius:50%;background:var(--id);display:block}
+.rail-dots i.more{width:auto;height:auto;background:none;font-style:normal;font-size:9.5px;color:var(--tx3);line-height:1}
+.rail-sum{font-size:11.5px;color:var(--tx2);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail-chev{margin-inline-start:auto;font-size:9px;color:var(--tx3);transition:transform var(--d) var(--e)}
+.rail[aria-expanded="true"] .rail-chev{transform:rotate(180deg)}
+[hidden]{display:none!important}
+#app.typing .strip{display:none}
+.strip{border-top:1px solid var(--line);margin-top:2px;padding-top:4px}
+.msg{animation:none;width:fit-content}
+.msg.fresh{animation:msgIn .26s var(--e) both}
+/* سؤال المسار متعلق فوق الكومبوزر */
+.ask{display:grid;grid-template-columns:1fr auto;grid-template-areas:"tx x" "bt bt";align-items:center;gap:6px 8px;padding:9px 11px;margin:0 0 8px;border-radius:13px;
+background:linear-gradient(180deg,rgba(125,140,255,.13),rgba(125,140,255,.055));
+border:1px solid rgba(125,140,255,.24);animation:msgIn .24s var(--e) both}
+.ask-tx{grid-area:tx;min-width:0;font-size:12.5px;color:var(--tx);line-height:1.65;
+display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ask-btns{grid-area:bt;display:flex;gap:6px;justify-content:flex-start}
+.ask-tx b{font-weight:600;color:#b9c2ff}
+.ask .btn{padding:6px 12px;border-radius:10px;font-size:12.5px;flex:0 0 auto}
+.ask .x{grid-area:x;width:26px;height:26px;border-radius:8px;border:0;background:transparent;color:var(--tx3);
+font-size:15px;cursor:pointer;flex:0 0 auto}
+.ask .x:hover{background:rgba(255,255,255,.06);color:var(--tx)}
+.mono{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
 `;
 
 export const ROOM_HTML = `<!doctype html>
@@ -66,37 +272,59 @@ export const ROOM_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07090e">
 <title>غرفة الفريق</title>
-<style>${STYLE}</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>${STYLE}${STYLE_EXTRA}</style>
 </head>
-<body>
-<div id="join" class="overlay">
-  <div class="card">
-    <h1>غرفة الفريق</h1>
-    <p>اكتب كود الغرفة واسمك. الكود بيتحفظ في المتصفح بعد أول مرة.</p>
-    <input id="codeInput" type="password" placeholder="كود الغرفة" autocomplete="off">
-    <input id="nameInput" maxlength="24" placeholder="اسمك" autocomplete="off">
-    <button id="joinBtn">دخول الغرفة</button>
-    <p class="hint" id="gateMsg"></p>
+<body class="booting">
+
+<div id="join" class="gate">
+  <div class="gate-card">
+    <div class="brand"><span class="mark">◆</span><h1>غرفة الفريق</h1></div>
+    <p class="gate-sub">الغرفة اللي فيها شغلك وشغّالينك. اكتب كود الغرفة واسمك، والكود هيتحفظ في المتصفح.</p>
+    <label class="field"><span>كود الغرفة</span><input id="codeInput" type="password" placeholder="••••••••" autocomplete="off"></label>
+    <label class="field"><span>اسمك</span><input id="nameInput" maxlength="24" placeholder="اكتب اسمك" autocomplete="off"></label>
+    <button id="joinBtn" class="btn primary wide">دخول الغرفة</button>
+    <p class="gate-msg" id="gateMsg"></p>
   </div>
 </div>
 
 <div id="app" class="hidden">
-  <header>
-    <div class="title">
-      <span class="dot" id="conn"></span>
-      <h1>غرفة الفريق</h1>
-      <button id="pauseBtn" class="hbtn">⏸ إيقاف</button>
-      <button id="gearBtn" class="hbtn">⚙</button>
+  <header class="top">
+    <div class="bar">
+      <div class="brand"><span class="dot" id="conn" aria-hidden="true"></span><h1>غرفة الفريق</h1></div>
+      <div class="bar-actions">
+        <button id="pauseBtn" class="btn ghost sm" aria-pressed="false">إيقاف</button>
+        <button id="gearBtn" class="icon-btn" aria-label="الإعدادات">⚙</button>
+      </div>
     </div>
-    <div class="strip" id="strip"></div>
+    <button class="rail" id="railBtn" aria-expanded="false" aria-controls="strip">
+      <span class="rail-dots" id="railDots"></span>
+      <span class="rail-sum" id="railSum">بجيب حالة المسارات…</span>
+      <span class="rail-chev" aria-hidden="true">▼</span>
+    </button>
+    <div class="strip" id="strip" hidden></div>
   </header>
-  <main class="messages" id="messages"></main>
+  <div id="netbar" class="netbar hidden"><span>مش قادر أوصل بالسيرفر — بجرّب تاني</span><button class="btn ghost sm" id="retryBtn">جرّب دلوقتي</button></div>
+  <main class="messages" id="messages" aria-live="polite">
+    <div class="sk sk-msg bot"></div><div class="sk sk-msg me"></div><div class="sk sk-msg bot"></div>
+  </main>
   <div class="typing" id="typing"></div>
-  <footer>
+  <footer class="composer-wrap">
+    <div class="ask hidden" id="ask">
+      <span class="ask-tx" id="askTx"></span>
+      <button class="x" id="askClose" aria-label="إخفاء">×</button>
+      <div class="ask-btns">
+        <button class="btn primary sm" data-answer="كمّل">كمّل</button>
+        <button class="btn ghost sm" data-answer="استنى">استنى</button>
+      </div>
+    </div>
     <div class="composer">
-      <textarea id="input" rows="1" placeholder="اكتب رسالتك..."></textarea>
-      <button id="send">إرسال</button>
+      <textarea id="input" rows="1" placeholder="اكتب رسالتك…" aria-label="رسالتك"></textarea>
+      <button id="send" class="btn primary" disabled>إرسال</button>
     </div>
   </footer>
 </div>
@@ -107,112 +335,199 @@ export const ROOM_HTML = `<!doctype html>
 
 <div class="sheet hidden" id="settingsSheet">
   <div class="panel">
-    <h2>الذكاءات والمفاتيح</h2>
+    <div class="grab"></div>
+    <h2>الإعدادات</h2>
     <div class="sub" id="rosterNote"></div>
+    <div class="sect">البوتات في الغرفة</div>
     <div id="rosterList"></div>
     <div class="sep"></div>
+    <div class="sect">ضيف بوت</div>
     <div class="row">
       <input id="botName" maxlength="24" placeholder="اسم البوت">
       <select id="botProvider"></select>
-      <input id="botModel" maxlength="80" placeholder="اسم الموديل">
-      <button class="act" id="botAdd">أضف</button>
+      <input id="botModel" maxlength="80" placeholder="الموديل">
+      <button class="btn primary sm" id="botAdd">أضف</button>
     </div>
     <div class="sep"></div>
-    <h2>المزوّدين والمفاتيح</h2>
+    <div class="sect">المزوّدين والمفاتيح</div>
     <div class="sub" id="provCount"></div>
     <div id="provList"></div>
     <div class="row">
       <input id="provLabel" maxlength="30" placeholder="اسم المزوّد">
       <input id="provUrl" maxlength="120" placeholder="https://api.example.com/v1">
       <input id="provKey" maxlength="200" placeholder="المفتاح">
-      <button class="act" id="provAdd">أضف مزوّد</button>
+      <button class="btn primary sm" id="provAdd">أضف مزوّد</button>
     </div>
     <div class="sub" id="provNote">OpenRouter و Cerebras و Mistral عندهم طبقة مجانية.</div>
-    <div class="row"><button class="ghost" id="closeSettings" style="width:100%">إغلاق</button></div>
+    <div class="row" style="margin-top:14px"><button class="btn ghost wide" id="closeSettings">إغلاق</button></div>
   </div>
 </div>
 
 <script>
 (function(){
   var st = { name: localStorage.getItem('room_name') || '', code: localStorage.getItem('room_code') || '',
-             client: localStorage.getItem('room_client') || '', paused: false, pending: 0, busy: false, key: '', data: null, lane: '' };
-  if(!st.client){ st.client = 'c' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('room_client', st.client); }
+             client: localStorage.getItem('room_client') || '', paused:false, pending:0, busy:false,
+             key:'', data:null, lane:'', maxId:0, booted:false, confirmId:0, dismissed:'' };
+  if(!st.client){ st.client='c'+Math.random().toString(36).slice(2)+Date.now().toString(36); localStorage.setItem('room_client',st.client); }
+  var PREVIEW=(function(){ try{ return new URLSearchParams(location.search).get('preview'); }catch(e){ return null; } })();
+  var CLS={'شغال':'work','مستني':'wait','خلص':'done','واقف':'stop'};
+  var DOT={work:'#6aa8ff',done:'#37d99b',wait:'#586479',stop:'#f0736f',stall:'#f0b45c'};
+  var PASS_RE=/مرّر الدور/;
+  var NAME_MAP={mazen:'مازن',zizo:'زيزو'};
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function hdr(){ return {'content-type':'application/json','x-room-code':st.code,'x-client':st.client}; }
-  function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; }
+  function norm(s){ return String(s||'').toLowerCase().replace(/[\\u064B-\\u0652]/g,'').replace(/\\s+/g,' ').trim(); }
+  function myNames(){ var n=norm(st.name); if(!n) return []; var out=[n]; if(NAME_MAP[n]) out.push(norm(NAME_MAP[n]));
+    for(var k in NAME_MAP){ if(norm(NAME_MAP[k])===n) out.push(k); } return out; }
+  function isMine(sender){ var s=norm(sender); if(!s) return false; var vs=myNames();
+    for(var i=0;i<vs.length;i++){ var v=vs[i]; if(!v) continue;
+      if(s===v || s.indexOf(v+' ')===0 || v.indexOf(s+' ')===0) return true; } return false; }
   function hm(iso){ try{ return new Date(iso).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'}); }catch(e){ return ''; } }
-  function ago(ts){ var s = Math.floor((Date.now()-ts)/1000); if(s<60) return 'دلوقتي'; var m=Math.floor(s/60); if(m<60) return 'منذ '+m+'د'; var h=Math.floor(m/60); if(h<24) return 'منذ '+h+'س'; return 'منذ '+Math.floor(h/24)+'ي'; }
-  var CLS = {'شغال':'work','مستني':'wait','خلص':'done','واقف':'stop'};
+  function ago(ts){ var s=Math.floor((Date.now()-ts)/1000); if(s<60) return 'دلوقتي'; var m=Math.floor(s/60);
+    if(m<60) return 'منذ '+m+'د'; var h=Math.floor(m/60); if(h<24) return 'منذ '+h+'س'; return 'منذ '+Math.floor(h/24)+'ي'; }
+  function laneState(L){ var stale=(L.status==='شغال') && (Date.now()-L.updated_at > 15*60*1000); return stale?'stall':(CLS[L.status]||'wait'); }
+  function botsWord(n){ return n===1?'بوت واحد':(n===2?'بوتين':n+' بوتات'); }
+  function shortModel(m){ return String(m||'').replace('-latest','').replace('openai/',''); }
+  function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; }
+
+  function railSum(s){
+    var lanes=s.lanes||[], c={work:0,done:0,wait:0,stop:0,stall:0};
+    lanes.forEach(function(L){ c[laneState(L)]++; });
+    if(!lanes.length) return 'مفيش مسارات لسه';
+    var p=[];
+    if(c.work) p.push(c.work+' شغالين');
+    if(c.stall) p.push(c.stall+' ساكتين');
+    if(c.stop) p.push(c.stop+' واقفين');
+    if(!p.length) p.push(c.done? c.done+' خلصوا':'مفيش حد شغال');
+    p.push('من '+lanes.length+' مسارات');
+    return p.join(' · ');
+  }
 
   function strip(s){
-    var out = '';
-    (s.lanes||[]).forEach(function(L){
-      var stale = (L.status==='شغال') && (Date.now()-L.updated_at > 15*60*1000);
-      var cls = stale ? 'stall' : (CLS[L.status]||'wait');
-      var txt = stale ? 'متوقف؟' : (L.now || 'مفيش تحديث');
-      out += '<div class="lrow ' + cls + '" data-open="' + esc(L.name) + '"><span class="ld"></span>' +
-             '<span class="ln">' + esc(L.name) + '</span><span class="lw">' + esc(txt) + '</span>' +
-             (L.now ? '<span class="la">' + ago(L.updated_at) + '</span>' : '') + '</div>';
+    var lanes=s.lanes||[];
+    if(!lanes.length) return '<div class="rail-empty"><span class="dash"></span><span>مفيش مسارات لسه</span><span class="dash"></span></div>';
+    return lanes.map(function(L){
+      var k=laneState(L), txt=L.now||'مفيش تحديث';
+      return '<div class="lrow '+k+'" role="button" tabindex="0" data-open="'+esc(L.name)+'" aria-label="'+esc(L.name+'، '+L.status+'، '+txt)+'">'+
+        '<span class="ld"></span><span class="ln">'+esc(L.name)+'</span>'+
+        '<span class="lw">'+esc(txt)+'</span>'+
+        '<span class="la">'+(L.now?ago(L.updated_at):'')+'</span></div>';
+    }).join('');
+  }
+
+  function visible(s){
+    var reseed=0;
+    (s.messages||[]).forEach(function(m){ if(m.kind==='system' && String(m.body).indexOf('سياق جديد')>-1) reseed=m.id; });
+    return (s.messages||[]).filter(function(m){
+      if(m.kind==='system' && PASS_RE.test(m.body)) return false;
+      if(reseed && m.id<reseed && m.kind==='bot') return false;
+      return true;
     });
-    return out || '<div class="lrow"><span class="lw">مفيش lanes لسه</span></div>';
+  }
+
+  function msgHTML(m, fresh){
+    if(m.kind==='system'){
+      var b=String(m.body||''); if(b.length>140) b=b.slice(0,138)+'…';
+      return '<div class="msg sys'+(fresh?' fresh':'')+'">'+esc(b)+'</div>';
+    }
+    var mine=isMine(m.sender);
+    var cls='msg '+(mine?'me':'bot '+(m.sender==='جيميناي'?'gem':'groq'));
+    var who=mine?(NAME_MAP[norm(st.name)]||st.name||'أنت'):m.sender;
+    return '<div class="'+cls+(fresh?' fresh':'')+'">'+
+      '<div class="meta"><b>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span></div>'+
+      '<div class="bubble">'+esc(m.body)+'</div></div>';
+  }
+
+  function emptyHTML(s){
+    var has=(s.lanes||[]).length>0;
+    return '<div class="empty"><div class="glyph">◆</div><h3>الغرفة هادية</h3><p>'+
+      (has?'المسارات شغالة فوق، ومفيش رسايل لسه.':'لسه مفيش مسارات ولا رسايل.')+
+      '</p><p style="margin-top:8px">أي رسالة منك بتبدأ جولة من 4 ردود.</p></div>';
   }
 
   function messages(s){
-    var box = $('messages');
-    var near = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
-    box.innerHTML = (s.messages||[]).map(function(m){
-      if(m.kind==='system') return '<div class="msg sys">' + esc(m.body) + '</div>';
-      var cls = 'msg ' + (m.kind==='bot' ? 'bot ' + (m.sender==='جيميناي'?'gem':'groq') : (m.sender===st.name?'me':''));
-      return '<div class="' + cls + '"><div class="meta"><b>' + esc(m.sender) + '</b> · ' + hm(m.created_at) + '</div>' + esc(m.body) + '</div>';
-    }).join('');
-    if(near) box.scrollTop = box.scrollHeight;
+    var box=$('messages'); var list=visible(s);
+    var near=box.scrollHeight-box.scrollTop-box.clientHeight<160;
+    if(!list.length){ box.innerHTML=emptyHTML(s); return; }
+    var fresh=st.maxId||0;
+    box.innerHTML=list.map(function(m){ return msgHTML(m, fresh && m.id>fresh); }).join('');
+    st.maxId=list[list.length-1].id;
+    if(near||!fresh) box.scrollTop=box.scrollHeight;
+  }
+
+  function typing(){
+    var el=$('typing');
+    if(st.paused){ el.innerHTML='<span>البوتات موقوفة</span>'; return; }
+    if(st.pending>0){ el.innerHTML='<span class="dots"><i></i><i></i><i></i></span><span>البوتات بتتكلم</span>'; return; }
+    el.innerHTML='';
+  }
+
+  function updateAsk(s){
+    var el=$('ask'), tx=$('askTx'), cand=null;
+    (s.lanes||[]).forEach(function(L){ if(!L.stopped && String(L.now||'').indexOf('؟')>-1) cand=L; });
+    if(!cand){ el.classList.add('hidden'); return; }
+    var sig=cand.name+'|'+cand.now;
+    if(st.dismissed===sig){ el.classList.add('hidden'); return; }
+    el.dataset.lane=cand.name; el.dataset.sig=sig;
+    tx.innerHTML='<b>'+esc(cand.name)+'</b> بتسأل: '+esc(cand.now);
+    el.dataset.full='1';
+    el.classList.remove('hidden');
   }
 
   function render(s){
-    st.data = s; st.paused = !!s.paused; st.pending = s.pending||0;
-    $('strip').innerHTML = strip(s);
-    var k = (s.messages.length? s.messages[s.messages.length-1].id:0) + '|' + (s.steps||[]).length;
-    if(k !== st.key){ st.key = k; messages(s); }
-    $('pauseBtn').className = 'hbtn' + (s.paused ? ' on' : '');
-    $('pauseBtn').textContent = s.paused ? '▶ تشغيل' : '⏸ إيقاف';
-    $('typing').textContent = s.paused ? 'البوتات موقوفة' : (s.pending>0 ? 'البوتات بتتكلم...' : '');
+    st.data=s; st.paused=!!s.paused; st.pending=s.pending||0;
+    $('strip').innerHTML=strip(s);
+    $('railSum').textContent=railSum(s);
+    var ls=s.lanes||[], cap=6, dots=ls.slice(0,cap).map(function(L){ return '<i style="background:'+DOT[laneState(L)]+'"></i>'; }).join('');
+    $('railDots').innerHTML = ls.length>cap ? dots+'<i class="more">+'+(ls.length-cap)+'</i>' : dots;
+    var k=(s.messages.length? s.messages[s.messages.length-1].id:0)+'|'+(s.steps||[]).length;
+    if(k!==st.key){ st.key=k; messages(s); }
+    var p=$('pauseBtn');
+    p.className='btn sm '+(s.paused?'on':'ghost');
+    p.textContent=s.paused?'تشغيل':'إيقاف';
+    p.setAttribute('aria-pressed', s.paused?'true':'false');
+    typing(); updateAsk(s);
     if(st.lane) openLane(st.lane, true);
   }
 
   function openLane(name, quiet){
-    st.lane = name;
-    var s = st.data || {}; var L = (s.lanes||[]).filter(function(x){ return x.name===name; })[0];
+    st.lane=name;
+    var s=st.data||{}; var L=(s.lanes||[]).filter(function(x){ return x.name===name; })[0];
     if(!L) return;
-    var stale = (L.status==='شغال') && (Date.now()-L.updated_at > 15*60*1000);
-    var cls = stale ? 'stall' : (CLS[L.status]||'wait');
-    var steps = (s.steps||[]).filter(function(x){ return x.lane===name; }).slice(0,8);
-    $('lanePanel').innerHTML = '<h2>' + esc(L.name) + ' <span class="pill ' + cls + '">' + esc(stale?'متوقف؟':L.status) + '</span></h2>' +
-      '<div class="sub">' + (L.now ? esc(L.now) : 'مفيش تحديث لسه') + (L.now ? ' · ' + ago(L.updated_at) : '') + '</div>' +
-      '<div class="row"><button class="ghost" data-toggle="' + esc(L.name) + '" data-stop="' + (L.stopped?0:1) + '">' + (L.stopped ? '▶ تشغيل الlane' : '⏹ إيقاف الlane') + '</button></div>' +
-      '<div class="row"><input id="laneTask" placeholder="كلّفه بمهمة..."><button class="act" data-assign="' + esc(L.name) + '">كلّف</button></div>' +
-      '<div class="sep"></div><div class="sub">خطواته</div>' +
-      (steps.length ? steps.map(function(x){ return '<div class="step">' + esc(x.body) + ' <span class="tm">' + hm(x.created_at) + '</span></div>'; }).join('') : '<div class="sub">مفيش خطوات منه لسه.</div>') +
-      '<div class="row" style="margin-top:12px"><button class="ghost" id="closeLane" style="width:100%">إغلاق</button></div>';
+    var k=laneState(L);
+    var steps=(s.steps||[]).filter(function(x){ return x.lane===name; }).slice(0,8);
+    $('lanePanel').innerHTML='<div class="grab"></div>'+
+      '<h2>'+esc(L.name)+' <span class="pill '+k+'">'+(k==='stall'?'ساكت':esc(L.status))+'</span></h2>'+
+      '<div class="sub">'+(L.now?esc(L.now):'مفيش تحديث لسه')+(L.now?' · '+ago(L.updated_at):'')+'</div>'+
+      '<div class="row"><button class="btn '+(L.stopped?'primary':'ghost')+' sm" data-toggle="'+esc(L.name)+'" data-stop="'+(L.stopped?0:1)+'">'+(L.stopped?'تشغيل المسار':'إيقاف المسار')+'</button></div>'+
+      '<div class="row"><input id="laneTask" placeholder="كلّفه بمهمة…"><button class="btn primary sm" data-assign="'+esc(L.name)+'">كلّف</button></div>'+
+      '<div class="sep"></div><div class="sect">آخر خطواته</div>'+
+      (steps.length?steps.map(function(x){ return '<div class="step"><span style="flex:1">'+esc(x.body)+'</span><span class="tm">'+hm(x.created_at)+'</span></div>'; }).join(''):'<div class="sub tight">مفيش خطوات منه لسه.</div>')+
+      '<div class="row" style="margin-top:16px"><button class="btn ghost wide" id="closeLane">إغلاق</button></div>';
     if(!quiet) $('laneSheet').classList.remove('hidden');
   }
 
   function renderSettings(s){
-    var roster = s.roster||[], provs = s.providers||[];
-    var keysHeld = provs.filter(function(p){ return p.hasKey; }).length;
-    $('rosterNote').textContent = roster.length + ' بوتات في الغرفة · الحد ' + (s.maxBots||4) + ' على ' + keysHeld + ' مفاتيح';
-    $('rosterList').innerHTML = roster.map(function(b){
-      return '<div class="row"><b>' + esc(b.name) + '</b><span class="sub" style="margin:0">' + esc(b.provider) + ' · ' + esc(b.model) + '</span>' +
-        '<button class="ghost" data-bot="' + b.id + '">' + (b.enabled?'إيقاف':'تشغيل') + '</button>' +
-        '<button class="ghost" style="color:#ff9b9b" data-remove="' + b.id + '">حذف</button></div>';
+    var roster=s.roster||[], provs=s.providers||[];
+    var keysHeld=provs.filter(function(p){ return p.hasKey; }).length;
+    $('rosterNote').textContent=botsWord(roster.length)+' في الغرفة · سقف الغرفة '+(s.maxBots||4);
+    $('provCount').textContent=keysHeld+' من '+provs.length+' مزوّدين عندهم مفاتيح';
+    $('rosterList').innerHTML=roster.map(function(b){
+      var initial=String(b.name||'?').slice(0,1);
+      var confirming=st.confirmId===b.id;
+      return '<div class="card-row"><span class="who ac">'+esc(initial)+'</span>'+
+        '<div><div class="nm">'+esc(b.name)+'</div><div class="mt">'+esc(b.provider)+' · <span class="mono">'+esc(shortModel(b.model))+'</span></div></div>'+
+        '<div class="acts"><button class="btn ghost sm" data-bot="'+b.id+'">'+(b.enabled?'إيقاف':'تشغيل')+'</button>'+
+        '<button class="btn danger sm" data-remove="'+b.id+'">'+(confirming?'متأكد؟':'حذف')+'</button></div></div>';
     }).join('');
-    $('botProvider').innerHTML = provs.map(function(p){ return '<option value="' + esc(p.slug) + '">' + esc(p.label) + (p.hasKey?'':' (مفتاح ناقص)') + '</option>'; }).join('');
-    $('provCount').textContent = keysHeld + ' من ' + provs.length + ' مزوّد عندهم مفاتيح';
-    $('provList').innerHTML = provs.map(function(p){
-      return '<div class="row"><b>' + esc(p.label) + '</b>' +
-        (p.hasKey ? '<span class="sub" style="margin:0;color:#7ee2a8">✓ مفتاح موجود</span>'
-                  : '<span class="sub" style="margin:0;color:#ffc078">✗ ناقص</span><input data-provkey="' + esc(p.slug) + '" placeholder="حط المفتاح"><button class="act" data-savekey="' + esc(p.slug) + '">حفظ</button>') +
-        '</div>';
+    $('botProvider').innerHTML=provs.map(function(p){ return '<option value="'+esc(p.slug)+'">'+esc(p.label)+(p.hasKey?'':' (مفتاح ناقص)')+'</option>'; }).join('');
+    $('provList').innerHTML=provs.map(function(p){
+      var ok=p.hasKey;
+      return '<div class="card-row"><span class="who '+(ok?'on':'')+'">'+(ok?'✓':'–')+'</span>'+
+        '<div><div class="nm">'+esc(p.label)+'</div><div class="mt">'+(ok?'مفتاح موجود':'مفتاح ناقص')+'</div></div>'+
+        '<div class="acts">'+(ok?'':'<input data-provkey="'+esc(p.slug)+'" placeholder="حط المفتاح" style="width:132px;padding:8px 10px;border-radius:10px;border:1px solid var(--line2);background:var(--s2);color:var(--tx);font-size:13px;font-family:var(--f);outline:none">'+
+          '<button class="btn primary sm" data-savekey="'+esc(p.slug)+'">حفظ</button>')+'</div></div>';
     }).join('');
   }
 
@@ -223,11 +538,16 @@ export const ROOM_HTML = `<!doctype html>
       return r.json();
     }).then(function(j){
       if(!j) return null;
-      $('conn').classList.add('on'); render(j);
+      $('conn').classList.add('on'); $('netbar').classList.add('hidden');
+      if(!st.booted){ st.booted=true; document.body.classList.remove('booting'); }
+      render(j);
       if(!$('settingsSheet').classList.contains('hidden')) renderSettings(j);
       if(j.pending>0 && !st.busy && !j.paused) tick();
       return j;
-    }).catch(function(){ $('conn').classList.remove('on'); });
+    }).catch(function(){
+      $('conn').classList.remove('on');
+      if(st.booted) $('netbar').classList.remove('hidden');
+    });
   }
 
   function tick(){
@@ -242,6 +562,13 @@ export const ROOM_HTML = `<!doctype html>
     step();
   }
 
+  function say(body){
+    if(!st.name || !body) return Promise.resolve();
+    return fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:body, client:st.client})})
+      .then(function(r){ return r.json(); }).then(function(j){ st.key=''; return load(); })
+      .catch(function(){ $('netbar').classList.remove('hidden'); });
+  }
+
   function join(){
     var n = $('nameInput').value.trim(), c = $('codeInput').value.trim() || st.code;
     if(!c){ $('gateMsg').textContent = 'اكتب كود الغرفة الأول'; $('codeInput').focus(); return; }
@@ -252,76 +579,151 @@ export const ROOM_HTML = `<!doctype html>
       if(j.error){ $('gateMsg').textContent = j.error; return; }
       st.name = j.name; localStorage.setItem('room_name', j.name); localStorage.setItem('room_code', st.code);
       $('gateMsg').textContent=''; $('join').classList.add('hidden'); $('app').classList.remove('hidden'); load();
-    });
+    }).catch(function(){ $('gateMsg').textContent = 'مش قادر أوصل بالسيرفر، جرّب تاني'; });
   }
 
   function send(){
     var t = $('input').value.trim();
     if(!t || !st.name) return;
-    $('input').value=''; $('input').style.height='auto';
-    fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:t, client:st.client})})
-      .then(function(r){ return r.json(); }).then(function(j){
-        if(j && j.error){ $('typing').textContent = j.message || 'مش قادر أبعت'; return load(); }
-        return load().then(function(){ setTimeout(load, 1400); });
-      });
+    $('input').value=''; $('input').style.height='auto'; $('send').disabled=true;
+    say(t).then(function(){ setTimeout(load, 1400); });
   }
 
   function post(url, body, after){
     fetch(url,{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){ return r.json(); }).then(function(j){
       if(after) after(j); st.key=''; load();
-    });
+    }).catch(function(){ $('netbar').classList.remove('hidden'); });
+  }
+
+  function toggleRail(){
+    var b=$('railBtn'), s=$('strip');
+    var open=b.getAttribute('aria-expanded')==='true';
+    b.setAttribute('aria-expanded', open?'false':'true');
+    if(open){ s.setAttribute('hidden',''); } else { s.removeAttribute('hidden'); }
   }
 
   document.addEventListener('click', function(e){
-    var t = e.target;
-    if(t.id==='joinBtn') join();
-    if(t.id==='send') send();
-    if(t.id==='pauseBtn') post('/api/pause',{paused: !st.paused});
-    if(t.id==='gearBtn'){ $('settingsSheet').classList.remove('hidden'); if(st.data) renderSettings(st.data); }
-    if(t.id==='closeSettings') $('settingsSheet').classList.add('hidden');
-    if(t.id==='closeLane'){ st.lane=''; $('laneSheet').classList.add('hidden'); }
-    if(t.dataset && t.dataset.open) openLane(t.dataset.open);
-    if(t.dataset && t.dataset.toggle) post('/api/lane',{lane:t.dataset.toggle, stopped: t.dataset.stop==='1'});
-    if(t.dataset && t.dataset.assign){
-      var v = $('laneTask') ? $('laneTask').value.trim() : '';
-      if(v) post('/api/assign',{lane:t.dataset.assign, text:v});
-    }
-    if(t.dataset && t.dataset.bot) post('/api/bots',{toggle: Number(t.dataset.bot)});
-    if(t.dataset && t.dataset.remove){
-      if(confirm('أشيل البوت ده من الغرفة؟')) post('/api/bots',{remove: Number(t.dataset.remove)}, function(j){ if(j&&j.error) alert(j.error); });
-    }
-    if(t.dataset && t.dataset.savekey){
-      var inp = document.querySelector('[data-provkey="' + t.dataset.savekey + '"]');
-      var k = inp ? inp.value.trim() : '';
-      if(k) post('/api/providers',{setKey: t.dataset.savekey, key: k}, function(j){ if(j&&j.error) alert(j.error); });
-    }
+    var t=e.target; if(!t || !t.closest) return;
+    if(t.id==='joinBtn') return join();
+    if(t.id==='send') return send();
+    if(t.id==='retryBtn'){ return load(); }
+    if(t.closest('#railBtn')) return toggleRail();
+    if(t.id==='pauseBtn') return post('/api/pause',{paused: !st.paused});
+    if(t.id==='gearBtn'){ $('settingsSheet').classList.remove('hidden'); if(st.data) renderSettings(st.data); return; }
+    if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
+    if(t.id==='closeLane'){ st.lane=''; $('laneSheet').classList.add('hidden'); return; }
+    if(t.id==='askClose'){ var a=$('ask'); st.dismissed=a.dataset.sig||''; a.classList.add('hidden'); return; }
+    var op=t.closest('[data-open]'); if(op) return openLane(op.getAttribute('data-open'));
+    var an=t.closest('[data-answer]');
+    if(an){ var lane=$('ask').dataset.lane||''; st.dismissed=$('ask').dataset.sig||'';
+      $('ask').classList.add('hidden'); return say((lane?lane+': ':'')+an.getAttribute('data-answer')); }
+    var tg=t.closest('[data-toggle]'); if(tg) return post('/api/lane',{lane:tg.getAttribute('data-toggle'), stopped: tg.getAttribute('data-stop')==='1'});
+    var as=t.closest('[data-assign]');
+    if(as){ var v=$('laneTask')?$('laneTask').value.trim():''; if(v) return post('/api/assign',{lane:as.getAttribute('data-assign'), text:v}); return; }
+    var bt=t.closest('[data-bot]'); if(bt) return post('/api/bots',{toggle: Number(bt.getAttribute('data-bot'))});
+    var rm=t.closest('[data-remove]');
+    if(rm){ var id=Number(rm.getAttribute('data-remove'));
+      if(st.confirmId!==id){ st.confirmId=id; if(st.data) renderSettings(st.data); return; }
+      st.confirmId=0; return post('/api/bots',{remove:id}, function(j){ if(j&&j.error){ $('provNote').textContent='⚠️ '+j.error; } }); }
+    var sk=t.closest('[data-savekey]');
+    if(sk){ var slug=sk.getAttribute('data-savekey'); var inp=document.querySelector('[data-provkey="'+slug+'"]');
+      var kv=inp?inp.value.trim():''; if(kv) post('/api/providers',{setKey:slug, key:kv}, function(j){ if(j&&j.error) $('provNote').textContent='⚠️ '+j.error; }); return; }
     if(t.id==='botAdd'){
       var bn=$('botName').value.trim(), bp=$('botProvider').value, bm=$('botModel').value.trim();
       if(bn&&bm) post('/api/bots',{name:bn,provider:bp,model:bm}, function(j){
-        if(j&&j.error){ $('provNote').textContent = '⚠️ ' + j.error; return; }
-        $('botName').value=''; $('botModel').value='';
-      });
+        if(j&&j.error){ $('provNote').textContent='⚠️ '+j.error; return; }
+        $('botName').value=''; $('botModel').value=''; });
+      return;
     }
     if(t.id==='provAdd'){
       var pl=$('provLabel').value.trim(), pu=$('provUrl').value.trim(), pk=$('provKey').value.trim();
       if(pl&&pu&&pk) post('/api/providers',{label:pl,baseUrl:pu,key:pk}, function(j){
-        if(j&&j.error){ $('provNote').textContent = '⚠️ ' + j.error; return; }
-        $('provLabel').value=''; $('provUrl').value=''; $('provKey').value='';
-      });
+        if(j&&j.error){ $('provNote').textContent='⚠️ '+j.error; return; }
+        $('provLabel').value=''; $('provUrl').value=''; $('provKey').value=''; });
+      return;
+    }
+    if(t.classList && t.classList.contains('sheet')){
+      t.classList.add('hidden'); if(t.id==='laneSheet') st.lane=''; return;
     }
   });
+
+  document.addEventListener('keydown', function(e){
+    if(e.key!=='Enter' && e.key!==' ') return;
+    var el=document.activeElement;
+    if(el && el.getAttribute && el.getAttribute('data-open')){ e.preventDefault(); openLane(el.getAttribute('data-open')); }
+  });
+
   $('nameInput').addEventListener('keydown', function(e){ if(e.key==='Enter') join(); });
   $('input').addEventListener('keydown', function(e){ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); } });
-  $('input').addEventListener('input', function(e){ e.target.style.height='auto'; e.target.style.height = Math.min(e.target.scrollHeight,100)+'px'; });
+  $('input').addEventListener('input', function(e){
+    e.target.style.height='auto'; e.target.style.height = Math.min(e.target.scrollHeight,120)+'px';
+    $('send').disabled = !e.target.value.trim();
+  });
+  $('input').addEventListener('focus', function(){ $('app').classList.add('typing'); });
+  $('input').addEventListener('blur', function(){ $('app').classList.remove('typing'); });
+
+  function previewState(kind){
+    var now=Date.now();
+    var lanes=[
+      {name:'المشية',status:'شغال',now:'باقي 36 إطار في دورة المشي — أكمّل؟',updated_at:now-120000,stopped:0},
+      {name:'الإضاءة',status:'خلص',now:'3 أنوار فيل جاهزة ورايحة للدمج',updated_at:now-540000,stopped:0},
+      {name:'الخارجي',status:'شغال',now:'بسترندر أول لقطة من السبعة',updated_at:now-240000,stopped:0},
+      {name:'الدمج',status:'شغال',now:'حطيت إضاءة المشاهد الداخلية على anim29',updated_at:now-960000,stopped:0},
+      {name:'الصوت',status:'خلص',now:'الموسيقى التصويرية خلصت',updated_at:now-3600000,stopped:0},
+      {name:'الرندر',status:'مستني',now:'',updated_at:now,stopped:0},
+      {name:'الموقع',status:'واقف',now:'مستني موافقتك على الشكل الجديد',updated_at:now-7200000,stopped:1}
+    ];
+    var steps=[
+      {id:9,lane:'الدمج',body:'الأوضة والفصل والسراديب نوّروا، المكتبة زي ما هي بالظبط',created_at:new Date(now-600000).toISOString()},
+      {id:8,lane:'الدمج',body:'جهزت المقارنة: anim29 فيه 2647 عنصر و8 لمبات',created_at:new Date(now-1500000).toISOString()},
+      {id:7,lane:'المشية',body:'ظبطت الحركة في آخر 20 إطار',created_at:new Date(now-2400000).toISOString()}
+    ];
+    var msgs=[];
+    if(kind==='one'){
+      msgs=[{id:1,sender:'مازن عمر',kind:'human',body:'ابدأوا بمشهد الفصل، عايز أشوف الإضاءة الأول.',created_at:new Date(now-180000).toISOString()}];
+    } else if(kind==='fifty'){
+      var pool=[
+        ['مازن عمر','human','مشهد الفصل محتاج يبقى أدفأ شوية.'],
+        ['جيميناي','bot','تمام، هزوّد دفء النور الأساسي 8% وأرندر لقطة تجربة.'],
+        ['جروق','bot','أنا هظبط الرطوبة في الهوا عشان الضباب يبان خفيف.'],
+        ['مازن عمر','human','المشية لسه متلخبطة في آخر المشهد.'],
+        ['جيميناي','bot','راجعت 36 إطار، فيهم 6 محتاجين إعادة توقيت.'],
+        ['جروق','bot','هبعت نسخة للمراجعة بعد ما أخلص التوقيت.'],
+        ['النظام','system','الإضاءة خلصت المشهد الخامس.'],
+        ['مازن عمر','human','الصوت واطي في المشهد اللي فيه مطر.'],
+        ['جيميناي','bot','هرفع المطر 3 ديسيبل وأسيب الحوار زي ما هو.'],
+        ['جروق','bot','الموسيقى محتاجة تقف لحظة قبل الجملة الأخيرة.']
+      ];
+      for(var i=0;i<50;i++){
+        var p=pool[i%pool.length];
+        msgs.push({id:100+i,sender:p[0],kind:p[1],body:p[2],created_at:new Date(now-(50-i)*95000).toISOString()});
+      }
+    }
+    return {messages:msgs,tasks:[],online:[],pending:kind==='one'?2:0,paused:false,lanes:lanes,steps:steps,
+      roster:[{id:1,name:'جيميناي',provider:'gemini',model:'gemini-flash-lite-latest',enabled:1},
+              {id:2,name:'جروق',provider:'groq',model:'openai/gpt-oss-120b',enabled:1}],
+      providers:[{slug:'gemini',label:'Gemini',hasKey:true},{slug:'groq',label:'Groq',hasKey:true},
+                 {slug:'openrouter',label:'OpenRouter',hasKey:false},{slug:'cerebras',label:'Cerebras',hasKey:false},
+                 {slug:'mistral',label:'Mistral',hasKey:false}],
+      maxBots:4};
+  }
+
+  if(PREVIEW){
+    if(!st.name) st.name='Mazen';
+    st.code=st.code||'preview'; st.booted=true;
+    document.body.classList.remove('booting');
+    $('join').classList.add('hidden'); $('app').classList.remove('hidden');
+    render(previewState(PREVIEW));
+    return;
+  }
 
   if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
-  load(); setInterval(load, 2500); setInterval(function(){ if(st.data) $('strip').innerHTML = strip(st.data); }, 30000);
+  load(); setInterval(load, 2500);
+  setInterval(function(){ if(st.data){ $('strip').innerHTML = strip(st.data); $('railSum').textContent = railSum(st.data); } }, 30000);
 })();
-
 </script>
 </body>
 </html>`;
-
 export const ADMIN_HTML = `<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>إدارة الغرفة</title><style>${STYLE}
