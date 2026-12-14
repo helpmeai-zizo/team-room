@@ -30,7 +30,21 @@ async function ensureSchema(env) {
     ),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
   ]);
+  try { await env.DB.prepare('ALTER TABLE lanes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)").run();
+  const botCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM bots').first();
+  if (!botCount || !botCount.n) {
+    for (const b of BOTS) {
+      await env.DB.prepare('INSERT OR IGNORE INTO bots (name, provider, model) VALUES (?, ?, ?)').bind(b.name, b.provider, b.model).run();
+    }
+  }
+  const now = Date.now();
+  for (const name of ['المشية', 'الإضاءة', 'الخارجي', 'الدمج', 'الصوت', 'الرندر']) {
+    await env.DB.prepare('INSERT OR IGNORE INTO lanes (name, status, now, updated_at) VALUES (?, \'مستني\', \'\', ?)').bind(name, now).run();
+  }
   schemaReady = true;
 }
 
@@ -67,6 +81,51 @@ function codeOk(env, request) {
 
 const MAX_ROUNDS_PER_HOUR = 10;
 
+// القائد بيوقف الجولة بكلمة. الكلمة تغلب قاعدة الأربع رسائل.
+const STOP_RE = /(^|[^\p{L}])(stop|enough)([^\p{L}]|$)|وقف|بلاش|اسكت|كفاية|خلاص/i;
+function isStop(text) {
+  return STOP_RE.test(String(text || ''));
+}
+
+function normTitle(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u0652]/g, '')
+    .replace(/[^\p{L}\p{N} ]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function similarTitle(a, b) {
+  const A = normTitle(a);
+  const B = normTitle(b);
+  if (!A || !B) return false;
+  if (A === B) return true;
+  return A.includes(B) || B.includes(A);
+}
+async function getBots(env) {
+  const rows = await env.DB.prepare('SELECT id, name, provider, model, enabled FROM bots ORDER BY id').all();
+  return rows.results;
+}
+
+async function setLane(env, name, patch) {
+  const cur = await env.DB.prepare('SELECT id FROM lanes WHERE name = ?').bind(name).first();
+  const ts = Date.now();
+  if (!cur) {
+    await env.DB.prepare("INSERT INTO lanes (name, status, now, updated_at, stopped) VALUES (?, ?, ?, ?, ?)")
+      .bind(name, patch.status || 'مستني', patch.now || '', ts, patch.stopped ? 1 : 0)
+      .run();
+  } else {
+    await env.DB.prepare('UPDATE lanes SET status = ?, now = ?, updated_at = ?, stopped = ? WHERE name = ?')
+      .bind(patch.status || 'مستني', patch.now || '', ts, patch.stopped ? 1 : 0, name)
+      .run();
+  }
+  return { ok: true, lane: name, status: patch.status, now: patch.now, stopped: !!patch.stopped };
+}
+
+async function isPaused(env) {
+  return (await getSetting(env, 'paused')) === '1';
+}
+
 function cleanName(raw) {
   const name = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 24);
   return name || '';
@@ -75,12 +134,14 @@ function cleanName(raw) {
 async function getState(env, url) {
   const name = cleanName(url.searchParams.get('name'));
   if (name) await touch(env, name, 'human');
-  const [msgs, tasks, pres, round, keys] = await Promise.all([
+  const [msgs, tasks, pres, round, keys, lanes, steps] = await Promise.all([
     env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT 120').all(),
     env.DB.prepare("SELECT id, title, assignee, status, updated_at FROM tasks ORDER BY (status = 'done'), id DESC LIMIT 60").all(),
     env.DB.prepare('SELECT name, kind, last_seen FROM presence').all(),
     env.DB.prepare('SELECT turns_left FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first(),
     getKeys(env),
+    env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
+    env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
   ]);
   const now = Date.now();
   const online = pres.results
@@ -93,7 +154,12 @@ async function getState(env, url) {
     tasks: tasks.results,
     online,
     pending: round ? round.turns_left : 0,
-    bots: BOTS.map((b) => ({ id: b.id, name: b.name, ready: !!keys[b.provider] })),
+    paused: await isPaused(env),
+    lanes: lanes.results,
+    steps: steps.results,
+    roster: await getBots(env),
+    maxBots: MAX_BOTS,
+    bots: (await getBots(env)).map((b) => ({ id: b.id, name: b.name, provider: b.provider, model: b.model, enabled: !!b.enabled, ready: !!keys[b.provider] })),
   };
 }
 
@@ -119,14 +185,21 @@ async function say(env, request) {
   const text = String(body.body || '').trim().slice(0, 2000);
   if (!name || !text) return { error: 'رسالة فاضية' };
   await touch(env, name, 'human');
+  const stopped = isStop(text);
   const client = String(body.client || '').trim().slice(0, 64) || 'anon';
   const since = Date.now() - 3600000;
   const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM rate WHERE client = ? AND ts > ?').bind(client, since).first();
-  if (used && used.n >= MAX_ROUNDS_PER_HOUR) {
+  if (!stopped && used && used.n >= MAX_ROUNDS_PER_HOUR) {
     return { error: 'limit', message: 'وصلت حد ١٠ جولات في الساعة. استنى شويّة وكمّل.' };
   }
-  await env.DB.prepare('INSERT INTO rate (client, ts) VALUES (?, ?)').bind(client, Date.now()).run();
+  if (!stopped) await env.DB.prepare('INSERT INTO rate (client, ts) VALUES (?, ?)').bind(client, Date.now()).run();
   const id = await addMessage(env, name, 'human', text);
+  if (stopped) {
+    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
+    await addMessage(env, 'النظام', 'system', '⏹️ وقفت البوتات. مش هيردوا تاني في الجولة دي.');
+    return { ok: true, id, stopped: true };
+  }
+  if (await isPaused(env)) return { ok: true, id, paused: true };
   // جولة جديدة: البوتات ترد بعد كل رسالة بشرية
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
   await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
@@ -137,6 +210,7 @@ async function say(env, request) {
 
 // دور واحد لبوت. آمن ضد النقر المزدوج: الخصم بيحصل في UPDATE شرطي.
 async function stepRound(env) {
+  if (await isPaused(env)) return { idle: true, paused: true };
   const round = await env.DB.prepare('SELECT id, turns_left FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first();
   if (!round) return { idle: true };
   const upd = await env.DB.prepare(
@@ -152,7 +226,12 @@ async function stepRound(env) {
   if (!cur || cur.turns_left <= 0) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
   }
-  const bot = BOTS[(cur.turn_no - 1) % BOTS.length];
+  const roster = (await getBots(env)).filter((b) => b.enabled);
+  if (!roster.length) {
+    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
+    return { idle: true, noroster: true };
+  }
+  const bot = roster[(cur.turn_no - 1) % roster.length];
   const keys = await getKeys(env);
   const [msgs, tasks] = await Promise.all([
     env.DB.prepare('SELECT id, sender, kind, body FROM messages ORDER BY id DESC LIMIT 14').all(),
@@ -172,12 +251,19 @@ async function stepRound(env) {
   }
   await addMessage(env, bot.name, 'bot', body);
   const now = new Date().toISOString();
+  const openTasks = await env.DB.prepare("SELECT title FROM tasks WHERE status != 'done'").all();
   for (const title of newTasks.slice(0, 2)) {
     const clean = title.slice(0, 200);
-    const dup = await env.DB.prepare("SELECT id FROM tasks WHERE status != 'done' AND title = ?").bind(clean).first();
-    if (dup) continue;
+    if (openTasks.results.some((t) => similarTitle(t.title, clean))) continue;
     await env.DB.prepare('INSERT INTO tasks (title, assignee, status, created_at, updated_at) VALUES (?, ?, \'open\', ?, ?)')
       .bind(clean, bot.name, now, now)
+      .run();
+    openTasks.results.push({ title: clean });
+  }
+  if (newTasks.length) {
+    await setLane(env, bot.name, { status: 'شغال', now: newTasks[0].slice(0, 200), stopped: false });
+    await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+      .bind(bot.name, 'أخد مهمة: ' + newTasks[0].slice(0, 200), now)
       .run();
   }
   for (const id of dones.slice(0, 5)) {
@@ -218,6 +304,117 @@ async function setTaskStatus(env, request) {
   return { ok: true };
 }
 
+async function setPaused(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const paused = !!body.paused;
+  await putSetting(env, 'paused', paused ? '1' : '0');
+  if (paused) await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
+  return { ok: true, paused };
+}
+
+// نقطة واحدة يبعت عليها أي lane سطر حالته من غير أي تعقيد.
+async function postLane(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.lane || body.name || '').trim().slice(0, 40);
+  if (!name) return { error: 'lane مطلوب' };
+  const status = String(body.status || 'شغال').trim().slice(0, 20);
+  const nowLine = String(body.now || body.current || '').trim().slice(0, 200);
+  const step = String(body.step || nowLine).trim().slice(0, 300);
+  const ts = Date.now();
+  const existing = await env.DB.prepare('SELECT id, now, stopped FROM lanes WHERE name = ?').bind(name).first();
+  if (body.reset) {
+    await setLane(env, name, { status: 'مستني', now: '', stopped: false });
+    return { ok: true, lane: name, reset: true };
+  }
+  if (body.stopped !== undefined) {
+    await setLane(env, name, { status: body.stopped ? 'واقف' : 'شغال', now: nowLine || (existing && existing.now) || '', stopped: !!body.stopped });
+    return { ok: true, lane: name, stopped: !!body.stopped };
+  }
+  if (existing && existing.stopped) {
+    return { ok: false, lane: name, stopped: true, message: 'الlane موقوف' };
+  }
+  if (existing) {
+    await env.DB.prepare('UPDATE lanes SET status = ?, now = ?, updated_at = ? WHERE name = ?')
+      .bind(status, nowLine || existing.now, ts, name)
+      .run();
+  } else {
+    await env.DB.prepare('INSERT INTO lanes (name, status, now, updated_at) VALUES (?, ?, ?, ?)')
+      .bind(name, status, nowLine, ts)
+      .run();
+  }
+  if (step) {
+    await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+      .bind(name, step, new Date().toISOString())
+      .run();
+  }
+  return { ok: true, lane: name, status, now: nowLine, step };
+}
+
+// القائد بيكلّف lane بمهمة بإيده: بتظهر على كارت الـ lane كشغل حالي.
+async function assignTask(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const lane = String(body.lane || '').trim().slice(0, 40);
+  const text = String(body.text || '').trim().slice(0, 200);
+  if (!lane || !text) return { error: 'لازم lane ونص المهمة' };
+  await setLane(env, lane, { status: 'شغال', now: text, stopped: false });
+  await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+    .bind(lane, 'كلّفه القائد: ' + text, new Date().toISOString())
+    .run();
+  return { ok: true, lane, text };
+}
+
+const MAX_BOTS = 4;
+
+async function postBot(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const all = await getBots(env);
+  if (body.toggle) {
+    const row = all.find((b) => b.id === Number(body.toggle));
+    if (!row) return { error: 'مفيش بوت بالرقم ده' };
+    await env.DB.prepare('UPDATE bots SET enabled = ? WHERE id = ?').bind(row.enabled ? 0 : 1, row.id).run();
+    return { ok: true, bots: await getBots(env) };
+  }
+  const name = String(body.name || '').trim().slice(0, 24);
+  const provider = String(body.provider || '').trim().toLowerCase();
+  const model = String(body.model || '').trim().slice(0, 80);
+  if (!name || !['gemini', 'groq'].includes(provider) || !model) return { error: 'لازم اسم ومزوّد وموديل' };
+  if (all.length >= MAX_BOTS) return { error: 'الحد ' + MAX_BOTS + ' بوتات على المفتاحين اللي عندنا. لو عايز أكتر لازم مفتاح جديد.' };
+  try {
+    await env.DB.prepare('INSERT INTO bots (name, provider, model) VALUES (?, ?, ?)').bind(name, provider, model).run();
+  } catch (e) {
+    return { error: 'الاسم ده موجود بالفعل' };
+  }
+  return { ok: true, bots: await getBots(env), max: MAX_BOTS };
+}
+
+async function clearRoom(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const out = {};
+  if (body.all) {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM messages'),
+      env.DB.prepare('DELETE FROM tasks'),
+      env.DB.prepare('DELETE FROM rate'),
+      env.DB.prepare('DELETE FROM steps'),
+    ]);
+    return { ok: true, all: true };
+  }
+  if (body.steps) {
+    await env.DB.prepare('DELETE FROM steps').run();
+    out.steps = true;
+  }
+  if (body.tasks) {
+    await env.DB.prepare('DELETE FROM tasks').run();
+    out.tasks = true;
+  }
+  if (body.messagesBefore) {
+    const before = parseInt(body.messagesBefore, 10) || 0;
+    await env.DB.prepare('DELETE FROM messages WHERE id < ?').bind(before).run();
+    out.messagesBefore = before;
+  }
+  return { ok: true, ...out };
+}
+
 async function setKeys(env, request) {
   const code = String(request.headers.get('x-admin-code') || '').trim();
   const expected = String(env.ADMIN_CODE || '').trim();
@@ -241,7 +438,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -253,6 +450,11 @@ export default {
         return json(res);
       }
       if (request.method === 'POST' && p === '/api/tick') return json(await stepRound(env));
+      if (request.method === 'POST' && p === '/api/pause') return json(await setPaused(env, request));
+      if (request.method === 'POST' && p === '/api/_clear') return json(await clearRoom(env, request));
+      if (request.method === 'POST' && p === '/api/lane') return json(await postLane(env, request));
+      if (request.method === 'POST' && p === '/api/assign') return json(await assignTask(env, request));
+      if (request.method === 'POST' && p === '/api/bots') return json(await postBot(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));

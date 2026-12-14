@@ -32,6 +32,9 @@ export function systemPrompt(bot) {
     '5) لا تفتح موضوعًا جديدًا. علّق على المهمة الحالية بقرار واحد واضح، ثم توقف.',
     '6) اكتب بنفس لغة آخر رسالة من القائد (عربي أو إنجليزي).',
     '7) لو لا يوجد ما تضيفه فعلًا، اكتب كلمة واحدة: PASS',
+    '8) لا تنشئ مهمة موجودة أصلًا في اللوحة. راجع اللوحة الأول، وخد مهمة موجودة بدل ما تعمل واحدة جديدة.',
+    '10) ممنوع تقول «هبدأ» أو «سأعمل» من غير سطر TASK. أي شغل بتاخده لازم يبان على اللوحة فورًا بسطر TASK.',
+    '9) لو القائد قال وقف أو خلاص، بلاش أي مهمة جديدة.',
   ].join('\n');
 }
 
@@ -105,5 +108,6 @@ export function parseActions(text) {
     else if (d) dones.push(parseInt(d[1], 10));
     else keep.push(line);
   }
-  return { body: keep.join('\n').trim(), tasks, dones };
+  let body = keep.join('\n').replace(/\n?\s*PASS\s*$/i, '').trim();
+  return { body, tasks, dones };
 }
