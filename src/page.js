@@ -105,6 +105,11 @@ transition:background var(--d) var(--e)}
 /* ── الرسايل ─────────────────────────────────────────── */
 .messages{flex:1;min-height:0;overflow-y:auto;padding:16px 14px 8px;
 display:flex;flex-direction:column;gap:11px;scrollbar-width:thin;overscroll-behavior:contain}
+.messages::before{content:'';margin-top:auto}
+*::-webkit-scrollbar{width:8px;height:8px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:rgba(255,255,255,.13);border-radius:99px}
+*::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.22)}
 .msg{max-width:86%;font-size:14.5px;line-height:1.78;word-break:break-word;animation:msgIn .26s var(--e) both}
 .msg .meta{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx3);margin:0 5px 4px}
 .msg .meta b{font-size:11.5px;font-weight:600;color:var(--tx2)}
