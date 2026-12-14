@@ -549,6 +549,8 @@ export const ROOM_HTML = `<!doctype html>
     (s.messages||[]).forEach(function(m){
       if(m.kind==='system' && (PASS_RE.test(m.body) || String(m.body).indexOf('سياق جديد')>-1)) return;
       if(reseed && m.id<reseed && m.kind==='bot') return;
+      // رسايل قديمة لبوتات بتدّعي شغل مش بتعمله (بريف قديم). الشغل في المسارات بس.
+      if(m.kind==='bot' && /(شغال دلوقتي|هخلص|هبدأ|بيتابع|هبعتلك|هبعت لك)/.test(String(m.body||''))) return;
       if(m.kind==='system'){ var b=String(m.body||''); if(b===lastSys) return; lastSys=b; out.push(m); return; }
       lastSys='';
       var prev=out[out.length-1];
