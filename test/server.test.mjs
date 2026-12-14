@@ -1,6 +1,6 @@
 // Server-side checks. Every case here failed on main (see REPORT.md for the output).
 // Run: node --experimental-sqlite test/server.test.mjs
-import { installFetch, makeRoom, queueModel, reply } from './harness.mjs';
+import { installFetch, makeRoom, queueModel, reply, modelCalls } from './harness.mjs';
 
 const uninstall = installFetch();
 const results = [];
@@ -226,6 +226,45 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   queueModel(reply.okGemini('خلصت الإضاءة.\nDONE: 1'));
   await tick(R);
   check('S18d', 'a bot DONE line does not close his task', 'open', R.db.q('SELECT status FROM tasks WHERE id=1')[0].status);
+}
+
+// 19 — the bot he names takes the first turn
+{
+  const R = await makeRoom();
+  queueModel(reply.okOpenAI('أنا نيمو، معاكم.'), reply.okGemini('تمام'));
+  await say(R, 'يا نيمو انت معانا؟ قولي انت شغال على ايه');
+  await tick(R);
+  const first = R.db.q("SELECT sender FROM messages WHERE kind='bot' ORDER BY id LIMIT 1");
+  check('S19', 'the named bot answers first', 'نيمو', first.length ? first[0].sender : 'none');
+  check('S19b', 'and it does not pass', 0, R.db.q("SELECT id FROM messages WHERE kind='system' AND body LIKE '%نيمو%مرّر%'").length);
+}
+
+// 20 — a pass costs no model call
+{
+  const R = await makeRoom();
+  const now = new Date().toISOString();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('Mazen','human','يلا نكمل',?)").bind(now).run();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('جيميناي','bot','تمام، الإضاءة محتاجة نور أدفأ.',?)").bind(now).run();
+  await seedRound(R, 4);
+  const before = modelCalls.length;
+  await tick(R);
+  check('S20', 'a bot that already spoke after the last human message passes without a model call', before, modelCalls.length);
+  check('S20b', 'and the room says it passed', true, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('مرّر الدور')));
+}
+
+// 21 — the same suggestion does not stack up
+{
+  const R = await makeRoom();
+  await seedRound(R, 4);
+  queueModel(reply.okGemini('تمام.\nSUGGEST: الخارجي — نبدأ رندر الأعمدة عشان الدمج يقدر يكمّل'));
+  await tick(R);
+  queueModel(reply.okOpenAI('ماشي.\nSUGGEST: الخارجي — نبدأ رندر الأعمدة عشان الدمج يقدر يكمّل.'));
+  await tick(R);
+  check('S21', 'a reworded repeat lands once', 1, R.db.q('SELECT id FROM suggestions').length);
+  const id = R.db.q('SELECT id FROM suggestions')[0].id;
+  await R.call('POST', '/api/suggestion', { id });
+  check('S21b', 'a suggestion can be dismissed', 0, R.db.q("SELECT id FROM suggestions WHERE status='open'").length);
+  check('S21c', 'and it leaves the room state', 0, ((await R.state()).suggestions || []).length);
 }
 
 // 12 — a cold start does not rewrite the room

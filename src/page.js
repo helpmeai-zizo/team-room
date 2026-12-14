@@ -193,8 +193,12 @@ border:1px solid transparent}
 .pill.stall{background:rgba(240,180,92,.1);color:#f8c87c;border-color:rgba(240,180,92,.24)}
 .sug{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 0 10px;border-radius:12px;
 background:rgba(125,140,255,.08);border:1px solid rgba(125,140,255,.22)}
-.sug-t{flex:1;min-width:0;font-size:12.5px;line-height:1.7;color:var(--tx)}
-.sug-t b{font-weight:600;color:#b9c2ff}
+.sug-t{flex:1;min-width:0;font-size:12.5px;line-height:1.7;color:var(--tx);display:flex;gap:6px;flex-wrap:wrap;align-items:baseline}
+.sug-t b{font-weight:600}
+.sug-d{color:var(--tx3)}
+.sug-a{display:flex;gap:6px;flex:0 0 auto}
+.bdot{width:7px;height:7px;border-radius:50%;background:var(--bc,#9aa4b2);display:inline-block;margin-inline-end:6px}
+.msg.bot .bubble{border-inline-start:2px solid var(--bc,#9aa4b2)}
 .step{display:flex;gap:10px;align-items:baseline;font-size:12.5px;line-height:1.7;
 padding:8px 0;border-bottom:1px solid rgba(255,255,255,.04);color:var(--tx2)}
 .step:last-child{border-bottom:0}
@@ -434,7 +438,7 @@ export const ROOM_HTML = `<!doctype html>
   function silentFor(ts){ var m=Math.floor((Date.now()-ts)/60000);
     if(m<60) return ar(m)+' دقيقة'; var h=Math.floor(m/60);
     if(h<24) return ar(h)+(h===1?' ساعة':' ساعات'); return ar(Math.floor(h/24))+' يوم'; }
-  function laneState(L){ var stale=(L.status==='شغال') && (Date.now()-L.updated_at > 15*60*1000); return stale?'stall':(CLS[L.status]||'wait'); }
+  function laneState(L){ var stale=(L.status==='شغال') && (Date.now()-L.updated_at > 45*60*1000); return stale?'stall':(CLS[L.status]||'wait'); }
   function botsWord(n){ return n===1?'بوت واحد':(n===2?'بوتين':n+' بوتات'); }
   function shortModel(m){ return String(m||'').replace('-latest','').replace('openai/',''); }
   function note(msg, ms){
@@ -467,6 +471,11 @@ export const ROOM_HTML = `<!doctype html>
 
   function renderStall(s){
     var el=$('stall'); if(!el) return;
+    // الإنذار بيظهر بس لما الغرفة فعلًا شغالة: بوت اتكلم في آخر ١٠ دقايق أو في شغل معلّق.
+    var lastBot=0;
+    (s.messages||[]).forEach(function(m){ if(m.kind==='bot'){ var t=Date.parse(m.created_at)||0; if(t>lastBot) lastBot=t; } });
+    var working=(Number(s.pending)||0)>0 || (lastBot && Date.now()-lastBot < 10*60*1000);
+    if(!working){ el.classList.add('hidden'); el.dataset.lane=''; return; }
     var best=null;
     (s.lanes||[]).forEach(function(L){ if(laneState(L)==='stall' && (!best || (L.updated_at||0)<(best.updated_at||0))) best=L; });
     if(!best){ el.classList.add('hidden'); el.dataset.lane=''; return; }
@@ -564,15 +573,23 @@ export const ROOM_HTML = `<!doctype html>
     return out;
   }
 
+  // هوية كل بوت من الرoster نفسه: لون وثابت وحرف أول. مش من اسم متكتب في الكود.
+  var BOTCOL=['#8fb6ff','#efb45f','#b18bff','#5fd3a3','#f0788c','#67c9f5'];
+  function botColor(name){
+    var r=(st.data&&st.data.roster)||[];
+    for(var i=0;i<r.length;i++){ if(r[i].name===name) return BOTCOL[i%BOTCOL.length]; }
+    return '#9aa4b2';
+  }
   function msgHTML(m, fresh){
     if(m.kind==='system'){
       return '<div class="msg sys'+(fresh?' fresh':'')+'" dir="auto">'+esc(m.body)+'</div>';
     }
     var mine=isMine(m.sender);
-    var cls='msg '+(mine?'me':'bot '+(m.sender==='جيميناي'?'gem':'groq'));
+    var cls='msg '+(mine?'me':'bot');
     var who=mine?(NAME_MAP[norm(st.name)]||st.name||'أنت'):m.sender;
-    return '<div class="'+cls+(fresh?' fresh':'')+'">'+
-      '<div class="meta"><b>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span>'+
+    var col=mine?'':botColor(m.sender);
+    return '<div class="'+cls+(fresh?' fresh':'')+'"'+(mine?'':' style="--bc:'+col+'"')+'>'+
+      '<div class="meta">'+(mine?'':'<span class="bdot"></span>')+'<b'+(mine?'':' style="color:'+col+'"')+'>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span>'+
         ((m.dup&&m.dup>1)?'<span class="dup">×'+ar(m.dup)+'</span>':'')+'</div>'+
       '<div class="bubble" dir="auto">'+esc(m.body)+'</div></div>';
   }
@@ -653,8 +670,9 @@ export const ROOM_HTML = `<!doctype html>
       '<div class="sub">'+(L.now?esc(L.now):'مفيش تحديث لسه')+(L.now?' · '+ago(L.updated_at):'')+'</div>'+
       '<div class="row"><button class="btn '+(L.stopped?'primary':'ghost')+' sm" data-toggle="'+esc(L.name)+'" data-stop="'+(L.stopped?0:1)+'">'+(L.stopped?'تشغيل المسار':'إيقاف المسار')+'</button></div>'+
       '<div class="row"><input id="laneTask" placeholder="كلّفه بمهمة…"><button class="btn primary sm" data-assign="'+esc(L.name)+'">كلّف</button></div>'+
-      (sug.length?sug.map(function(x){ return '<div class="sug"><div class="sug-t"><b>مقترح من '+esc(x.bot)+'</b> '+esc(x.text)+'</div>'+
-        '<button class="btn primary sm" data-sug="'+x.id+'" data-sug-lane="'+esc(name)+'" data-sug-text="'+esc(x.text)+'">كلّفه</button></div>'; }).join(''):'')+
+      (sug.length?sug.map(function(x){ return '<div class="sug"><div class="sug-t"><b style="color:'+botColor(x.bot)+'">مقترح من '+esc(x.bot)+'</b><span class="sug-d">—</span><span>'+esc(x.text)+'</span></div>'+
+        '<div class="sug-a"><button class="btn primary sm" data-sug="'+x.id+'" data-sug-lane="'+esc(name)+'" data-sug-text="'+esc(x.text)+'">كلّفه</button>'+
+        '<button class="btn ghost sm" data-sug-x="'+x.id+'">شيل</button></div></div>'; }).join(''):'')+
       '<div class="sep"></div><div class="sect">آخر خطواته</div>'+
       (steps.length?steps.map(function(x){ return '<div class="step"><span style="flex:1">'+esc(x.body)+'</span><span class="tm">'+hm(x.created_at)+'</span></div>'; }).join(''):'<div class="sub tight">مفيش خطوات منه لسه.</div>')+
       '<div class="row" style="margin-top:16px"><button class="btn ghost wide" id="closeLane">إغلاق</button></div>';
@@ -675,8 +693,9 @@ export const ROOM_HTML = `<!doctype html>
     $('provCount').textContent=ar(keysHeld)+' من '+ar(provs.length)+' مزوّدين عندهم مفاتيح';
     $('rosterList').innerHTML=roster.map(function(b){
       var initial=String(b.name||'?').slice(0,1);
+      var bc=botColor(b.name);
       var confirming=st.confirmId===b.id;
-      return '<div class="card-row"><span class="who ac">'+esc(initial)+'</span>'+
+      return '<div class="card-row"><span class="who" style="background:'+bc+'22;color:'+bc+';border-color:'+bc+'44">'+esc(initial)+'</span>'+
         '<div><div class="nm">'+esc(b.name)+'</div><div class="mt">'+esc(b.provider)+'</div></div>'+
         '<div class="acts"><button class="btn ghost sm" data-bot="'+b.id+'">'+(b.enabled?'إيقاف':'تشغيل')+'</button>'+
         '<button class="btn danger sm" data-remove="'+b.id+'">'+(confirming?'متأكد؟':'حذف')+'</button></div></div>';
@@ -805,6 +824,8 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='topicBtn'||t.id==='topicEdit'){ return editTopic(); }
     if(t.id==='topicSave'){ return saveTopic(); }
     if(t.id==='topicCancel'){ return closeTopic(); }
+    var sx=t.closest('[data-sug-x]');
+    if(sx){ return post('/api/suggestion',{id:Number(sx.getAttribute('data-sug-x'))}); }
     var sg=t.closest('[data-sug]');
     if(sg){ return post('/api/assign',{lane:sg.getAttribute('data-sug-lane'), text:sg.getAttribute('data-sug-text'), suggestId:Number(sg.getAttribute('data-sug'))}); }
     if(t.closest('[data-stall-assign]')){ var sn=$('stall').dataset.lane; if(sn){ openLane(sn); var si=$('laneTask'); if(si) si.focus(); } return; }

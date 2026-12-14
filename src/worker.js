@@ -77,6 +77,33 @@ async function getSetting(env, key) {
   const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
   return row ? row.value : null;
 }
+async function setSetting(env, key, value) {
+  await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .bind(key, String(value))
+    .run();
+}
+
+// أول بوت اسمه متقال في الرسالة. لو مازن نادى حد بالاسم، هو اللي بيرد الأول.
+async function namedBot(env, text) {
+  const t = String(text || '').toLowerCase();
+  const roster = (await getBots(env)).filter((b) => b.enabled);
+  for (const b of roster) {
+    const spec = BOTS.find((x) => x.name === b.name) || {};
+    const aliases = [b.name].concat(spec.aliases || []);
+    if (aliases.some((a) => a && t.includes(String(a).toLowerCase()))) return b.name;
+  }
+  return '';
+}
+
+// اقتراح مكرر على نفس المسار مش بيتضاف تاني.
+async function addSuggestion(env, lane, bot, text, now) {
+  const open = await env.DB.prepare("SELECT text FROM suggestions WHERE lane = ? AND status = 'open'").bind(lane).all();
+  if (open.results.some((r) => similarTitle(r.text, text))) return false;
+  await env.DB.prepare('INSERT INTO suggestions (lane, bot, text, created_at) VALUES (?, ?, ?, ?)')
+    .bind(lane, bot, text, now)
+    .run();
+  return true;
+}
 async function putSetting(env, key, value) {
   await env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .bind(key, value)
@@ -305,7 +332,8 @@ async function say(env, request) {
     return { ...out, stopped: true };
   }
   if (await isPaused(env)) return { ...out, paused: true };
-  // جولة جديدة: البوتات ترد بعد كل رسالة بشرية
+  // جولة جديدة: البوتات ترد بعد كل رسالة بشرية. اللي اتسمى بالاسم بيرد الأول.
+  await setSetting(env, 'next_bot', await namedBot(env, text));
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
   await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
     .bind(MAX_TURNS, new Date().toISOString())
@@ -428,7 +456,13 @@ async function stepRound(env) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
     return { idle: true, noroster: true };
   }
-  const bot = roster[(claim.turn_no - 1) % roster.length];
+  let bot = roster[(claim.turn_no - 1) % roster.length];
+  const wanted = (await getSetting(env, 'next_bot')) || '';
+  if (wanted) {
+    const w = roster.find((b) => b.name === wanted);
+    if (w) bot = w;
+    await setSetting(env, 'next_bot', '');
+  }
   const providers = await getProviders(env);
   const provider = providers.find((p) => p.slug === bot.provider);
   if (!provider) {
@@ -449,9 +483,20 @@ async function stepRound(env) {
   const topic = (await getSetting(env, 'topic')) || DEFAULT_TOPIC;
   const spec = BOTS.find((b) => b.name === bot.name) || {};
   const aliases = [bot.name].concat(spec.aliases || []);
-  const lastHuman = await env.DB.prepare("SELECT body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
+  const lastHuman = await env.DB.prepare("SELECT id, body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
   const mentioned = !!lastHuman && aliases.some((a) => String(lastHuman.body || '').toLowerCase().includes(String(a).toLowerCase()));
   const streak = await passStreak(env, bot);
+  // مرّر الدور من غير ما نكلّم الموديل: البوت اتكلم بعد آخر رسالة بشرية، ومحدش ناداه.
+  // pass مش محتاج رحلة كاملة للموديل عشان يتقرر.
+  if (!mentioned && streak < 2 && lastHuman) {
+    const spoke = await env.DB.prepare("SELECT id FROM messages WHERE kind = 'bot' AND sender = ? AND id > ? LIMIT 1")
+      .bind(bot.name, lastHuman.id)
+      .first();
+    if (spoke) {
+      await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');
+      return { ran: true, bot: bot.name, pass: true, fast: true };
+    }
+  }
   // مازن نادى عليه بالاسم، أو سكت كتير ورا بعض: لازم يتكلم. السكوت مش رد آمن.
   const mustSpeak = mentioned || streak >= 2;
   let directive = '';
@@ -502,9 +547,7 @@ async function stepRound(env) {
   if (parsed.suggests && parsed.suggests.length) {
     const sg = parsed.suggests[0];
     if (sg.text) {
-      await env.DB.prepare("INSERT INTO suggestions (lane, bot, text, created_at) VALUES (?, ?, ?, ?)")
-        .bind(String(sg.lane || '').slice(0, 40), bot.name, sg.text, new Date().toISOString())
-        .run();
+      await addSuggestion(env, String(sg.lane || '').slice(0, 40), bot.name, sg.text, new Date().toISOString());
     }
   }
   if (body && !mustSpeak) {
@@ -533,9 +576,7 @@ async function stepRound(env) {
         return a && (b.includes(a) || b.includes(a.replace(/^ال/, '')));
       }) || '';
       if (!lane) continue;
-      await env.DB.prepare("INSERT INTO suggestions (lane, bot, text, created_at) VALUES (?, ?, ?, ?)")
-        .bind(lane, bot.name, clean, now)
-        .run();
+      await addSuggestion(env, lane, bot.name, clean, now);
     }
   }
   return { ran: true, bot: bot.name };
@@ -639,6 +680,15 @@ async function assignTask(env, request) {
   if (sugId) await env.DB.prepare("UPDATE suggestions SET status = 'taken' WHERE id = ?").bind(sugId).run();
   await bumpRev(env);
   return { ok: true, lane, text };
+}
+
+async function dismissSuggestion(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const id = parseInt(body.id, 10) || 0;
+  if (!id) return { error: 'مفيش رقم الاقتراح' };
+  await env.DB.prepare("UPDATE suggestions SET status = 'dismissed' WHERE id = ?").bind(id).run();
+  await bumpRev(env);
+  return { ok: true, id };
 }
 
 const MAX_BOTS = 4;
@@ -800,7 +850,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -828,6 +878,7 @@ export default {
       if (request.method === 'POST' && p === '/api/providers') return json(await postProvider(env, request));
       if (request.method === 'POST' && p === '/api/reseed') return json(await reseed(env));
       if (request.method === 'POST' && p === '/api/topic') return json(await setTopic(env, request));
+      if (request.method === 'POST' && p === '/api/suggestion') return json(await dismissSuggestion(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));
