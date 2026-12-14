@@ -262,13 +262,15 @@ async function stepRound(env) {
     return { ran: true, bot: bot.name, error: true };
   }
   const keys = await getKeys(env);
-  const [msgs, tasks] = await Promise.all([
-    env.DB.prepare('SELECT id, sender, kind, body FROM messages ORDER BY id DESC LIMIT 14').all(),
-    env.DB.prepare('SELECT id, title, assignee, status FROM tasks ORDER BY (status = \'done\'), id DESC LIMIT 20').all(),
+  const ctxFrom = parseInt((await getSetting(env, 'context_from')) || '0', 10) || 0;
+  const [msgs, tasks, laneRows] = await Promise.all([
+    env.DB.prepare('SELECT id, sender, kind, body FROM messages WHERE id > ? ORDER BY id DESC LIMIT 14').bind(ctxFrom).all(),
+    env.DB.prepare("SELECT id, title, assignee, status FROM tasks ORDER BY (status = 'done'), id DESC LIMIT 20").all(),
+    env.DB.prepare('SELECT name, status, now FROM lanes ORDER BY id').all(),
   ]);
   let reply = '';
   try {
-    reply = await askModel(provider, bot, systemPrompt(bot), userPrompt(bot, msgs.results.reverse(), tasks.results), keys[provider.slug]);
+    reply = await askModel(provider, bot, systemPrompt(bot), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
   } catch (e) {
     const msg = String((e && e.message) || e);
     if (msg.includes('429')) {
@@ -475,6 +477,14 @@ async function postProvider(env, request) {
   return { ok: true, slug };
 }
 
+// سياق جديد للبوتات: بيبدأوا من هنا ومش بيرجعوا لكلام قديم.
+async function reseed(env) {
+  const id = await addMessage(env, 'النظام', 'system', '🔄 سياق جديد: الغرفة دي عن فيلم «ماذا لو كنت سونغ جين وو؟». أي كلام عن أي مشروع تاني يعتبر ملغي.');
+  await putSetting(env, 'context_from', String(id));
+  await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
+  return { ok: true, contextFrom: id };
+}
+
 async function clearRoom(env, request) {
   const body = await request.json().catch(() => ({}));
   const out = {};
@@ -526,7 +536,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -544,6 +554,7 @@ export default {
       if (request.method === 'POST' && p === '/api/assign') return json(await assignTask(env, request));
       if (request.method === 'POST' && p === '/api/bots') return json(await postBot(env, request));
       if (request.method === 'POST' && p === '/api/providers') return json(await postProvider(env, request));
+      if (request.method === 'POST' && p === '/api/reseed') return json(await reseed(env));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));
