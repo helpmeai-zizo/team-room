@@ -336,6 +336,18 @@ async function repeatedAsk(env, bot, body) {
   return '';
 }
 
+// كام دور ورا بعض البوت ده مرّهم من غير ما يتكلم؟ (كلام البوت التاني مش بيقطع السلسلة)
+async function passStreak(env, bot) {
+  const rows = await env.DB.prepare("SELECT sender, kind, body FROM messages WHERE kind IN ('system','bot') ORDER BY id DESC LIMIT 20").all();
+  let n = 0;
+  for (const r of rows.results || []) {
+    if (r.kind === 'bot') { if (r.sender === bot.name) break; continue; }
+    const body = String(r.body || '');
+    if (body.includes('مرّر الدور') && body.includes(bot.name)) n++;
+  }
+  return n;
+}
+
 // سبب مختصر للمزوّد: ممنوع نص الرد الخام يوصل للغرفة (ممكن يكون فيه حتة من المفتاح).
 function providerReason(e) {
   const status = Number((e && e.status) || 0);
@@ -417,10 +429,23 @@ async function stepRound(env) {
     env.DB.prepare("SELECT id, title, assignee, status FROM tasks ORDER BY (status = 'done'), id DESC LIMIT 20").all(),
     env.DB.prepare('SELECT name, status, now FROM lanes ORDER BY id').all(),
   ]);
+  const topic = (await getSetting(env, 'topic')) || DEFAULT_TOPIC;
+  const spec = BOTS.find((b) => b.name === bot.name) || {};
+  const aliases = [bot.name].concat(spec.aliases || []);
+  const lastHuman = await env.DB.prepare("SELECT body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
+  const mentioned = !!lastHuman && aliases.some((a) => String(lastHuman.body || '').toLowerCase().includes(String(a).toLowerCase()));
+  const streak = await passStreak(env, bot);
+  // مازن نادى عليه بالاسم، أو سكت كتير ورا بعض: لازم يتكلم. السكوت مش رد آمن.
+  const mustSpeak = mentioned || streak >= 2;
+  let directive = '';
+  if (mentioned) directive = 'مازن ناداك بالاسم في آخر رسالة. لازم ترد عليه دلوقتي بجملة مفيدة. ممنوع تكتب PASS.';
+  else if (streak >= 2) directive = 'أنت ساكت من ' + streak + ' أدوار ورا بعض. لازم تتكلم دلوقتي عن: ' + topic + '. جملة أو جملتين. ممنوع تكتب PASS.';
+
   let reply = '';
+  let parsed = { body: '', tasks: [], dones: [] };
+  for (let attempt = 0; attempt < (mustSpeak ? 2 : 1); attempt++) {
   try {
-    const topic = (await getSetting(env, 'topic')) || DEFAULT_TOPIC;
-    reply = await askModel(provider, bot, systemPrompt(bot, topic), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
+    reply = await askModel(provider, bot, systemPrompt(bot, topic, directive), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
   } catch (e) {
     const status = Number((e && e.status) || 0);
     const transient = !status || status === 408 || status === 429 || status >= 500;
@@ -440,9 +465,14 @@ async function stepRound(env) {
     await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مش قادر يرد: ' + providerReason(e));
     return { ran: true, bot: bot.name, error: true };
   }
+    parsed = parseActions(reply);
+    if (parsed.body && !/^PASS$/i.test(parsed.body)) break;
+    if (!mustSpeak) break;
+    directive = 'لسه مطلوب منك تتكلم. اكتب ردك دلوقتي في جملة واحدة عن: ' + topic + '. ممنوع تكتب PASS.';
+  }
   await clearProviderStalled(env, bot);
-  const { body, tasks: newTasks, dones } = parseActions(reply);
-  if (body) {
+  const body = parsed.body, newTasks = parsed.tasks, dones = parsed.dones;
+  if (body && !mustSpeak) {
     const why = await repeatedAsk(env, bot, body);
     if (why) {
       await addMessage(env, 'النظام', 'system', '… ' + bot.name + ' مرّر الدور');

@@ -20,8 +20,8 @@ export const MAX_TURNS = 4; // رسائل البوتات في كل جولة بع
 
 export const DEFAULT_TOPIC = 'فيلم «ماذا لو كنت سونغ جين وو؟» — أنيميشن Blender حوالي ١٥ دقيقة';
 
-export function systemPrompt(bot, topic) {
-  return [
+export function systemPrompt(bot, topic, directive) {
+  const lines = [
     'أنت «' + bot.name + '»، عضو في غرفة فريق اسمها «غرفة الفريق».',
     'الغرفة دي بتاعة مازن (زيزو)، وعمره ١٣ سنة.',
     'الشغل الحالي في الغرفة: ' + (topic || DEFAULT_TOPIC) + '. كل كلامك عن الشغل ده تحديدًا. لو الموضوع اتغيّر، اتبع الجديد من أول رسالة.',
@@ -36,7 +36,9 @@ export function systemPrompt(bot, topic) {
     '5) لو أخدت مهمة، اكتب سطرًا أخيرًا بالشكل: TASK: وصف قصير',
     '6) لو أنهيت مهمة في اللوحة، اكتب سطرًا أخيرًا بالشكل: DONE: رقم المهمة',
     '7) اكتب بنفس لغة آخر رسالة من مازن (عربي أو إنجليزي).',
-  ].join('\n');
+  ];
+  if (directive) lines.push('', directive);
+  return lines.join('\n');
 }
 
 export function userPrompt(bot, messages, tasks, lanes) {
