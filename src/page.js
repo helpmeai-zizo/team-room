@@ -574,11 +574,23 @@ export const ROOM_HTML = `<!doctype html>
   }
 
   // هوية كل بوت من الرoster نفسه: لون وثابت وحرف أول. مش من اسم متكتب في الكود.
-  var BOTCOL=['#8fb6ff','#efb45f','#b18bff','#5fd3a3','#f0788c','#67c9f5'];
+  var BOTCOL=['#8fb6ff','#efb45f','#4fd6a8','#b18bff','#f0788c','#67c9f5'];
   function botColor(name){
     var r=(st.data&&st.data.roster)||[];
     for(var i=0;i<r.length;i++){ if(r[i].name===name) return BOTCOL[i%BOTCOL.length]; }
     return '#9aa4b2';
+  }
+  // حرف مميّز لكل بوت: لو حرفين بيبدأوا بنفس الحرف، التاني بياخد أول حرف مختلف في اسمه.
+  function botInitial(name){
+    var r=(st.data&&st.data.roster)||[];
+    var used={};
+    for(var i=0;i<r.length;i++){
+      var n=String(r[i].name||'?'), pick=n.charAt(0)||'?';
+      for(var k=0;k<n.length;k++){ if(!used[n.charAt(k)]){ pick=n.charAt(k); break; } }
+      used[pick]=1;
+      if(r[i].name===name) return pick;
+    }
+    return String(name||'?').charAt(0);
   }
   function msgHTML(m, fresh){
     if(m.kind==='system'){
@@ -692,7 +704,7 @@ export const ROOM_HTML = `<!doctype html>
     $('rosterNote').textContent=(roster.length? roster.map(function(b){ return b.name; }).join(' و')+' في الغرفة' : 'مفيش بوتات لسه');
     $('provCount').textContent=ar(keysHeld)+' من '+ar(provs.length)+' مزوّدين عندهم مفاتيح';
     $('rosterList').innerHTML=roster.map(function(b){
-      var initial=String(b.name||'?').slice(0,1);
+      var initial=botInitial(b.name);
       var bc=botColor(b.name);
       var confirming=st.confirmId===b.id;
       return '<div class="card-row"><span class="who" style="background:'+bc+'22;color:'+bc+';border-color:'+bc+'44">'+esc(initial)+'</span>'+
