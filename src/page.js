@@ -164,7 +164,7 @@ font-family:var(--f);outline:none;transition:border-color var(--d) var(--e),box-
 /* ── الشيت ───────────────────────────────────────────── */
 .sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;
 background:rgba(3,5,9,.62);backdrop-filter:blur(3px);animation:fade .2s var(--e) both}
-.sheet .panel{width:100%;max-width:760px;max-height:86vh;overflow-y:auto;background:var(--s1);
+.sheet .panel{width:100%;max-width:760px;max-height:78vh;overflow-y:auto;background:var(--s1);
 border:1px solid var(--line2);border-bottom:0;border-radius:var(--r4) var(--r4) 0 0;
 padding:8px 18px calc(22px + env(safe-area-inset-bottom));box-shadow:var(--sh3);
 animation:up .26s var(--e) both;scrollbar-width:thin}
@@ -401,10 +401,10 @@ export const ROOM_HTML = `<!doctype html>
     lanes.forEach(function(L){ c[laneState(L)]++; });
     if(!lanes.length) return 'مفيش مسارات لسه';
     var p=[];
-    if(c.work) p.push(c.work+' شغالين');
-    if(c.stall) p.push(c.stall+' ساكتين');
-    if(c.stop) p.push(c.stop+' واقفين');
-    if(!p.length) p.push(c.done? c.done+' خلصوا':'مفيش حد شغال');
+    if(c.work) p.push(c.work+(c.work===1?' شغال':' شغالين'));
+    if(c.stall) p.push(c.stall+(c.stall===1?' ساكت':' ساكتين'));
+    if(c.stop) p.push(c.stop+(c.stop===1?' واقف':' واقفين'));
+    if(!p.length) p.push(c.done? c.done+(c.done===1?' خلص':' خلصوا'):'مفيش حد شغال');
     p.push('من '+lanes.length+' مسارات');
     return p.join(' · ');
   }
@@ -624,6 +624,7 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
     if(t.id==='closeLane'){ st.lane=''; $('laneSheet').classList.add('hidden'); return; }
     var op=t.closest('[data-open]'); if(op) return openLane(op.getAttribute('data-open'));
+    if(PREVIEW) return;
     var tg=t.closest('[data-toggle]'); if(tg) return post('/api/lane',{lane:tg.getAttribute('data-toggle'), stopped: tg.getAttribute('data-stop')==='1'});
     var as=t.closest('[data-assign]');
     if(as){ var v=$('laneTask')?$('laneTask').value.trim():''; if(v) return post('/api/assign',{lane:as.getAttribute('data-assign'), text:v}); return; }
