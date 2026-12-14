@@ -249,11 +249,13 @@ color:inherit;font-family:inherit;cursor:pointer;border-radius:10px;text-align:s
 transition:background var(--d) var(--e)}
 .rail:hover{background:rgba(255,255,255,.035)}
 .rail:active{background:rgba(255,255,255,.06)}
-.topic{display:flex;align-items:center;gap:8px;padding:6px 7px;min-height:36px}
+.topic{display:flex;align-items:flex-start;gap:8px;padding:7px 7px 6px}
+.topic .topic-k{padding-top:4px}
+.topic .icon-btn.xs{margin-top:1px}
 .topic-k{font-size:10.5px;font-weight:600;letter-spacing:.04em;color:var(--tx3);flex:0 0 auto}
 .topic-tx{flex:1;min-width:0;text-align:start;background:none;border:0;font-family:inherit;
-font-size:12.5px;font-weight:500;color:var(--tx);cursor:pointer;white-space:nowrap;overflow:hidden;
-text-overflow:ellipsis;padding:4px 0;border-radius:8px}
+font-size:12.5px;font-weight:500;color:var(--tx);cursor:pointer;padding:3px 0;border-radius:8px;
+line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .topic-tx:hover{color:#fff}
 .topic input{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid rgba(125,140,255,.5);
 background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:none}
@@ -267,7 +269,8 @@ background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:
 .rail-dots{display:flex;gap:4px;align-items:center;flex:0 0 auto}
 .rail-dots i{width:6px;height:6px;border-radius:50%;background:var(--id);display:block}
 .rail-dots i.more{width:auto;height:auto;background:none;font-style:normal;font-size:9.5px;color:var(--tx3);line-height:1}
-.rail-sum{font-size:11.5px;color:var(--tx2);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail-sum{font-size:12px;color:var(--tx2);font-weight:500;line-height:1.6;min-width:0;
+display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .rail-chev{margin-inline-start:auto;font-size:9px;color:var(--tx3);transition:transform var(--d) var(--e)}
 .rail[aria-expanded="true"] .rail-chev{transform:rotate(180deg)}
 [hidden]{display:none!important}
@@ -444,7 +447,7 @@ export const ROOM_HTML = `<!doctype html>
     }
     work.sort(function(a,b){ return (b.updated_at||0)-(a.updated_at||0); });
     var top=work[0], txt=String(top.now||'').replace(/\s+/g,' ').trim();
-    if(txt.length>32) txt=txt.slice(0,31)+'…';
+    if(txt.length>64){ var cut=txt.slice(0,64); var sp=cut.lastIndexOf(' '); txt=(sp>28?cut.slice(0,sp):cut).trim()+'…'; }
     var rest=work.length-1;
     return top.name+(txt?' · '+txt:'')+(rest>0?' · +'+ar(rest)+' شغالين':'');
   }
