@@ -28,9 +28,9 @@ header{display:flex;flex-direction:column;gap:8px;padding:12px 14px 8px;border-b
 .board-toggle span{background:var(--accent);color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;margin-inline-start:4px}
 .tasklist{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:24vh;overflow:auto}
 .task{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px}
-.task .t{flex:1;line-height:1.5}
+.task .t{flex:1;min-width:0;line-height:1.5}
 .task .who{color:var(--muted);font-size:11px;white-space:nowrap}
-.task .st{border:0;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer}
+.task .st{flex:0 0 auto;border:0;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer}
 .st.open{background:#2a3560;color:#c9d6ff}
 .st.doing{background:#4a3a12;color:#ffd479}
 .st.done{background:#123a24;color:#7ee2a8}
@@ -54,6 +54,16 @@ footer{border-top:1px solid var(--line);padding:8px 12px calc(10px + env(safe-ar
 .composer button{padding:11px 16px;border-radius:14px;border:0;background:var(--accent);color:#fff;font-size:15px;font-weight:600}
 .composer button:disabled{opacity:.5}
 .typing{font-size:12px;color:var(--muted);padding:0 14px 6px}
+@media (min-width:900px){
+  #app{max-width:1080px;display:grid;grid-template-columns:330px 1fr;grid-template-rows:auto 1fr auto;
+       grid-template-areas:"head head" "board main" "board foot";height:100dvh}
+  header{grid-area:head}
+  .board{grid-area:board;border-bottom:0;border-inline-end:1px solid var(--line);overflow:auto;padding:12px 14px}
+  .messages{grid-area:main}
+  .typing{display:none}
+  footer{grid-area:foot}
+  .tasklist{max-height:none}
+}
 `;
 
 export const ROOM_HTML = `<!doctype html>
