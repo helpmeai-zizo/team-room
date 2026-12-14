@@ -29,6 +29,7 @@ async function ensureSchema(env) {
       'CREATE TABLE IF NOT EXISTS rounds (id INTEGER PRIMARY KEY AUTOINCREMENT, turns_left INTEGER NOT NULL, turn_no INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)'
     ),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY, client TEXT NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
@@ -288,6 +289,14 @@ async function join(env, request) {
   const body = await request.json().catch(() => ({}));
   const name = await claimName(env, body.name);
   if (!name) return { error: 'اكتب اسمك الأول' };
+  const client = String(body.client || '').trim().slice(0, 64) || 'anon';
+  // الاسم بيتحجز لأول جهاز كتبه. جهاز تاني بيكتب نفس الاسم بياخد «(ضيف)».
+  const owner = await env.DB.prepare('SELECT client FROM names WHERE name = ?').bind(name).first();
+  if (!owner) {
+    await env.DB.prepare('INSERT OR IGNORE INTO names (name, client, created_at) VALUES (?, ?, ?)').bind(name, client, new Date().toISOString()).run();
+  } else if (owner.client !== client) {
+    return { ok: true, name: (name + ' (ضيف)').slice(0, 28), shared: true };
+  }
   await touch(env, name, 'human');
   return { ok: true, name };
 }
@@ -304,12 +313,15 @@ const MAX_BODY_CHARS = 8000;
 
 async function say(env, request) {
   const body = await request.json().catch(() => ({}));
-  const name = await claimName(env, body.name);
+  let name = await claimName(env, body.name);
   const raw = String(body.body || '').trim();
   const text = raw.slice(0, MAX_BODY_CHARS);
   if (!name || !text) return { error: 'رسالة فاضية' };
   const truncated = raw.length > text.length;
   const client = String(body.client || '').trim().slice(0, 64) || 'anon';
+  // اسم محجوز لجهاز تاني = ضيف. مفيش حد بيكتب باسم حد تاني.
+  const owner = await env.DB.prepare('SELECT client FROM names WHERE name = ?').bind(name).first();
+  if (owner && owner.client !== client) name = (name + ' (ضيف)').slice(0, 28);
   const mid = String(body.mid || '').trim().slice(0, 64);
   await touch(env, name, 'human');
   // نفس البصمة مرتين = نفس الرسالة (إعادة محاولة بعد ما النت ضاع فيها الرد). مش بنكتبها تاني.

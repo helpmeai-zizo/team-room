@@ -95,6 +95,8 @@ transition:background var(--d) var(--e)}
 .la{font-size:11px;color:#8b96ab;white-space:nowrap;font-variant-numeric:tabular-nums}
 .lrow.work .ld{background:var(--wk);box-shadow:0 0 0 3px rgba(106,168,255,.13);animation:breathe 3.2s var(--e) infinite}
 .lrow.done .ld{background:var(--ok)}
+.rep{font-size:9.5px;padding:2px 5px;border-radius:5px;background:rgba(240,180,92,.12);color:#e0a75a;
+  border:1px solid rgba(240,180,92,.24);margin-inline-start:5px;vertical-align:middle;font-weight:600}
 .lrow.stop .ld{background:var(--bd)}
 .lrow.stop .ln{color:var(--tx2)}
 .lrow.stall .ld{background:var(--wn)}
@@ -527,8 +529,9 @@ export const ROOM_HTML = `<!doctype html>
     if(!lanes.length) return '<div class="rail-empty"><span class="dash"></span><span>مفيش مسارات لسه</span><span class="dash"></span></div>';
     return lanes.map(function(L){
       var k=laneState(L), txt=L.now||'مفيش تحديث';
-      return '<div class="lrow '+k+'" role="button" tabindex="0" data-open="'+esc(L.name)+'" aria-label="'+esc(L.name+'، '+L.status+'، '+txt)+'">'+
-        '<span class="ld"></span><span class="ln">'+esc(L.name)+'</span>'+
+      var rep=(L.status==='خلص')?'<span class="rep">تقرير</span>':'';
+      return '<div class="lrow '+k+'" role="button" tabindex="0" data-open="'+esc(L.name)+'" aria-label="'+esc(L.name+'، '+L.status+'، '+txt+'، '+(rep?'تقرير مكتوب بدون ملف':'')+'">'+
+        '<span class="ld"></span><span class="ln">'+esc(L.name)+rep+'</span>'+
         '<span class="lw">'+esc(txt)+'</span>'+
         '<span class="la">'+(L.now?ago(L.updated_at):'')+'</span></div>';
     }).join('');
