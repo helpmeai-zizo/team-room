@@ -9,6 +9,14 @@ const json = (obj, status = 200) =>
     status,
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
   });
+function hashStr(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
 const html = (body) =>
   new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 
@@ -59,6 +67,7 @@ async function ensureSchema(env) {
   for (const name of ['المشية', 'الإضاءة', 'الخارجي', 'الدمج', 'الصوت', 'الرندر']) {
     await env.DB.prepare('INSERT OR IGNORE INTO lanes (name, status, now, updated_at) VALUES (?, \'مستني\', \'\', ?)').bind(name, now).run();
   }
+  await env.DB.prepare('DELETE FROM lanes WHERE name IN (SELECT name FROM bots)').run();
   schemaReady = true;
 }
 
@@ -90,10 +99,13 @@ async function getKeys(env) {
 }
 
 async function touch(env, name, kind) {
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT last_seen FROM presence WHERE name = ?').bind(name).first();
+  if (row && now - Number(row.last_seen) < 30000) return;
   await env.DB.prepare(
     'INSERT INTO presence (name, kind, last_seen) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, kind = excluded.kind'
   )
-    .bind(name, kind, Date.now())
+    .bind(name, kind, now)
     .run();
 }
 
@@ -174,18 +186,21 @@ async function getState(env, url) {
     .map((r) => ({ name: r.name, kind: r.kind }));
   // البوتات دايمًا موجودة في الغرفة
   for (const b of BOTS) if (!online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });
+  const roster = await getBots(env);
+  const botNames = roster.map((b) => b.name);
   return {
     messages: msgs.results.reverse(),
     tasks: tasks.results,
     online,
     pending: round ? round.turns_left : 0,
     paused: await isPaused(env),
-    lanes: lanes.results,
+    lanes: lanes.results.filter((l) => !botNames.includes(l.name)),
     steps: steps.results,
-    roster: await getBots(env),
+    roster,
     providers: (await getProviders(env)).map((p) => ({ slug: p.slug, label: p.label, signup: p.signup, hasKey: !!keys[p.slug] })),
     maxBots: Math.max(2, Object.values(keys).filter(Boolean).length * 2),
-    bots: (await getBots(env)).map((b) => ({ id: b.id, name: b.name, provider: b.provider, model: b.model, enabled: !!b.enabled, ready: !!keys[b.provider] })),
+    bots: roster.map((b) => ({ id: b.id, name: b.name, provider: b.provider, model: b.model, enabled: !!b.enabled, ready: !!keys[b.provider] })),
+    hasMore: msgs.results.length >= 120,
   };
 }
 
@@ -208,8 +223,9 @@ async function addMessage(env, sender, kind, body) {
 async function say(env, request) {
   const body = await request.json().catch(() => ({}));
   const name = cleanName(body.name);
-  const text = String(body.body || '').trim().slice(0, 2000);
+  const text = String(body.body || '').trim();
   if (!name || !text) return { error: 'رسالة فاضية' };
+  if (text.length > 2000) return { error: 'too long', message: 'أقصى طول للرسالة 2000 حرف' };
   await touch(env, name, 'human');
   const stopped = isStop(text);
   const client = String(body.client || '').trim().slice(0, 64) || 'anon';
@@ -229,6 +245,16 @@ async function say(env, request) {
     .bind(MAX_TURNS, new Date().toISOString())
     .run();
   return { ok: true, id };
+}
+
+// أخطاء المزوّدين بتتحول لكلام مفهوم من غير أي تفاصيل داخلية أو أجزاء من مفاتيح.
+function safeErr(raw) {
+  const s = String(raw || '');
+  if (/429/.test(s)) return 'حد المزوّد خلص مؤقتًا، هيرجع بعد شويّة';
+  if (/no key/i.test(s)) return 'مفتاح المزوّد ناقص — ضيفه من ⚙';
+  if (/40[13]|invalid|unauthor|api.?key/i.test(s)) return 'مفتاح المزوّد مش مقبول';
+  if (/timeout|timed out|ETIMEDOUT|abort/i.test(s)) return 'المزوّد اتأخر في الرد';
+  return 'المزوّد مرجّعش رد صالح';
 }
 
 // دور واحد لبوت. آمن ضد النقر المزدوج: الخصم بيحصل في UPDATE شرطي.
@@ -274,12 +300,11 @@ async function stepRound(env) {
   } catch (e) {
     const msg = String((e && e.message) || e);
     if (msg.includes('429')) {
-      await setLane(env, bot.name, { status: 'واقف', now: 'المزوّد رجّع 429 — استنى شويّة', stopped: false });
       await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
         .bind(bot.name, 'حد المزوّد خلص (429) فوقفت مؤقتًا', new Date().toISOString())
         .run();
     }
-    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مقدرش يرد دلوقتي (' + msg.slice(0, 120) + ')');
+    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مقدرش يرد دلوقتي — ' + safeErr(msg));
     return { ran: true, bot: bot.name, error: true };
   }
   const { body, tasks: newTasks, dones } = parseActions(reply);
@@ -299,7 +324,6 @@ async function stepRound(env) {
     openTasks.results.push({ title: clean });
   }
   if (newTasks.length) {
-    await setLane(env, bot.name, { status: 'شغال', now: newTasks[0].slice(0, 200), stopped: false });
     await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
       .bind(bot.name, 'أخد مهمة: ' + newTasks[0].slice(0, 200), now)
       .run();
@@ -359,6 +383,7 @@ async function postLane(env, request) {
   const body = await request.json().catch(() => ({}));
   const name = String(body.lane || body.name || '').trim().slice(0, 40);
   if (!name) return { error: 'lane مطلوب' };
+  if ((await getBots(env)).some((b) => b.name === name)) return { error: 'bot', message: 'ده بوت مش مسار' };
   const status = String(body.status || 'شغال').trim().slice(0, 20);
   const nowLine = String(body.now || body.current || '').trim().slice(0, 200);
   const step = String(body.step || nowLine).trim().slice(0, 300);
@@ -452,6 +477,11 @@ async function postBot(env, request) {
 
 async function postProvider(env, request) {
   const body = await request.json().catch(() => ({}));
+  if (body.setKey || body.key) {
+    const given = String(request.headers.get('x-admin-code') || '').trim();
+    const expected = String(env.ADMIN_CODE || '').trim();
+    if (!expected || given !== expected) return { error: 'admin', message: 'المفاتيح محتاجة كود الإدارة' };
+  }
   if (body.setKey) {
     const slug = String(body.setKey).trim().toLowerCase();
     const key = String(body.key || '').trim();
@@ -540,7 +570,17 @@ export default {
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
-      if (request.method === 'GET' && p === '/api/state') return json(await getState(env, url));
+      if (request.method === 'GET' && p === '/api/state') {
+        const payload = JSON.stringify(await getState(env, url));
+        const etag = 'W/"' + hashStr(payload) + '"';
+        if (request.headers.get('if-none-match') === etag) {
+          return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } });
+        }
+        return new Response(payload, {
+          status: 200,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', etag },
+        });
+      }
       if (request.method === 'POST' && p === '/api/join') return json(await join(env, request));
       if (request.method === 'POST' && p === '/api/say') {
         const res = await say(env, request);

@@ -265,6 +265,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 font-size:15px;cursor:pointer;flex:0 0 auto}
 .ask .x:hover{background:rgba(255,255,255,.06);color:var(--tx)}
 .mono{font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+.older{text-align:center;font-size:11px;color:var(--tx3);padding:4px 0 8px}
 `;
 
 export const ROOM_HTML = `<!doctype html>
@@ -350,6 +351,7 @@ export const ROOM_HTML = `<!doctype html>
     </div>
     <div class="sep"></div>
     <div class="sect">المزوّدين والمفاتيح</div>
+    <div class="row"><input id="adminCode" type="password" placeholder="كود الإدارة — مطلوب لحفظ أي مفتاح" autocomplete="off"></div>
     <div class="sub" id="provCount"></div>
     <div id="provList"></div>
     <div class="row">
@@ -367,7 +369,8 @@ export const ROOM_HTML = `<!doctype html>
 (function(){
   var st = { name: localStorage.getItem('room_name') || '', code: localStorage.getItem('room_code') || '',
              client: localStorage.getItem('room_client') || '', paused:false, pending:0, busy:false,
-             key:'', data:null, lane:'', maxId:0, booted:false, confirmId:0, dismissed:'' };
+             key:'', data:null, lane:'', maxId:0, booted:false, confirmId:0, dismissed:'', etag:'', admin:'' };
+  var POLL=null;
   if(!st.client){ st.client='c'+Math.random().toString(36).slice(2)+Date.now().toString(36); localStorage.setItem('room_client',st.client); }
   var PREVIEW=(function(){ try{ return new URLSearchParams(location.search).get('preview'); }catch(e){ return null; } })();
   var CLS={'شغال':'work','مستني':'wait','خلص':'done','واقف':'stop'};
@@ -376,7 +379,12 @@ export const ROOM_HTML = `<!doctype html>
   var NAME_MAP={mazen:'مازن',zizo:'زيزو'};
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
-  function hdr(){ return {'content-type':'application/json','x-room-code':st.code,'x-client':st.client}; }
+  function hdr(){ var o={'content-type':'application/json','x-room-code':st.code,'x-client':st.client};
+    if(st.admin) o['x-admin-code']=st.admin; return o; }
+  function busyTyping(){
+    var a=document.activeElement; if(!a) return false; var id=a.id||'';
+    return id==='input'||id==='laneTask'||id==='botName'||id==='botModel'||id==='provLabel'||id==='provUrl'||id==='provKey'||id==='adminCode'||!!(a.dataset&&a.dataset.provkey);
+  }
   function norm(s){ return String(s||'').toLowerCase().replace(/[\\u064B-\\u0652]/g,'').replace(/\\s+/g,' ').trim(); }
   function myNames(){ var n=norm(st.name); if(!n) return []; var out=[n]; if(NAME_MAP[n]) out.push(norm(NAME_MAP[n]));
     for(var k in NAME_MAP){ if(norm(NAME_MAP[k])===n) out.push(k); } return out; }
@@ -436,7 +444,7 @@ export const ROOM_HTML = `<!doctype html>
     var who=mine?(NAME_MAP[norm(st.name)]||st.name||'أنت'):m.sender;
     return '<div class="'+cls+(fresh?' fresh':'')+'">'+
       '<div class="meta"><b>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span></div>'+
-      '<div class="bubble">'+esc(m.body)+'</div></div>';
+      '<div class="bubble" dir="auto">'+esc(m.body)+'</div></div>';
   }
 
   function emptyHTML(s){
@@ -451,7 +459,8 @@ export const ROOM_HTML = `<!doctype html>
     var near=box.scrollHeight-box.scrollTop-box.clientHeight<160;
     if(!list.length){ box.innerHTML=emptyHTML(s); return; }
     var fresh=st.maxId||0;
-    box.innerHTML=list.map(function(m){ return msgHTML(m, fresh && m.id>fresh); }).join('');
+    box.innerHTML=(s.hasMore?'<div class="older">↑ فيه رسائل أقدم من كده</div>':'')+
+      list.map(function(m){ return msgHTML(m, fresh && m.id>fresh); }).join('');
     st.maxId=list[list.length-1].id;
     if(near||!fresh) box.scrollTop=box.scrollHeight;
   }
@@ -488,7 +497,7 @@ export const ROOM_HTML = `<!doctype html>
     p.textContent=s.paused?'تشغيل':'إيقاف';
     p.setAttribute('aria-pressed', s.paused?'true':'false');
     typing(); updateAsk(s);
-    if(st.lane) openLane(st.lane, true);
+    if(st.lane && !busyTyping()) openLane(st.lane, true);
   }
 
   function openLane(name, quiet){
@@ -533,15 +542,19 @@ export const ROOM_HTML = `<!doctype html>
 
   function load(){
     var q = st.name ? ('?name=' + encodeURIComponent(st.name)) : '';
-    return fetch('/api/state' + q, {headers: hdr()}).then(function(r){
+    var h = hdr(); if(st.etag) h['if-none-match'] = st.etag;
+    return fetch('/api/state' + q, {headers: h}).then(function(r){
       if(r.status === 401){ gate('اكتب كود الغرفة علشان تدخل'); return null; }
+      if(r.status === 304) return { unchanged:true };
+      var tag = r.headers.get('etag'); if(tag) st.etag = tag;
       return r.json();
     }).then(function(j){
       if(!j) return null;
       $('conn').classList.add('on'); $('netbar').classList.add('hidden');
       if(!st.booted){ st.booted=true; document.body.classList.remove('booting'); }
+      if(j.unchanged){ if(st.pending>0 && !st.busy && !st.paused) tick(); return j; }
       render(j);
-      if(!$('settingsSheet').classList.contains('hidden')) renderSettings(j);
+      if(!$('settingsSheet').classList.contains('hidden') && !busyTyping()) renderSettings(j);
       if(j.pending>0 && !st.busy && !j.paused) tick();
       return j;
     }).catch(function(){
@@ -585,13 +598,26 @@ export const ROOM_HTML = `<!doctype html>
   function send(){
     var t = $('input').value.trim();
     if(!t || !st.name) return;
+    if(t.length>2000){ $('netbar').classList.remove('hidden');
+      $('netbar').firstElementChild.textContent='الرسالة طويلة — أقصى 2000 حرف'; return; }
     $('input').value=''; $('input').style.height='auto'; $('send').disabled=true;
-    say(t).then(function(){ setTimeout(load, 1400); });
+    fetch('/api/say',{method:'POST',headers:hdr(),body:JSON.stringify({name:st.name, body:t, client:st.client})})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if(j && j.error){ return restore(j.message || 'مش قادر أبعت الرسالة'); }
+        st.etag=''; load(); setTimeout(load, 1400);
+      })
+      .catch(function(){ restore('الشبكة قطعت — الرسالة لسه في الصندوق'); });
+    function restore(msg){
+      $('input').value=t; $('send').disabled=false;
+      $('netbar').classList.remove('hidden');
+      $('netbar').firstElementChild.textContent=msg;
+    }
   }
 
   function post(url, body, after){
     fetch(url,{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(r){ return r.json(); }).then(function(j){
-      if(after) after(j); st.key=''; load();
+      if(after) after(j); st.key=''; st.etag=''; load();
     }).catch(function(){ $('netbar').classList.remove('hidden'); });
   }
 
@@ -660,6 +686,7 @@ export const ROOM_HTML = `<!doctype html>
     $('send').disabled = !e.target.value.trim();
   });
   $('input').addEventListener('focus', function(){ $('app').classList.add('typing'); });
+  $('adminCode').addEventListener('input', function(e){ st.admin = e.target.value.trim(); });
   $('input').addEventListener('blur', function(){ $('app').classList.remove('typing'); });
 
   function previewState(kind){
@@ -718,7 +745,11 @@ export const ROOM_HTML = `<!doctype html>
   }
 
   if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
-  load(); setInterval(load, 2500);
+  load(); POLL=setInterval(load, 2500);
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden){ if(POLL){ clearInterval(POLL); POLL=null; } }
+    else { if(!POLL) POLL=setInterval(load, 2500); st.etag=''; load(); }
+  });
   setInterval(function(){ if(st.data){ $('strip').innerHTML = strip(st.data); $('railSum').textContent = railSum(st.data); } }, 30000);
 })();
 </script>
