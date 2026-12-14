@@ -111,8 +111,8 @@ display:flex;flex-direction:column;gap:11px;scrollbar-width:thin;overscroll-beha
 *::-webkit-scrollbar-thumb{background:rgba(255,255,255,.13);border-radius:99px}
 *::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.22)}
 .msg{max-width:86%;font-size:14.5px;line-height:1.78;word-break:break-word;animation:msgIn .26s var(--e) both}
-.msg .meta{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx3);margin:0 5px 4px}
-.msg .meta b{font-size:11.5px;font-weight:600;color:var(--tx2)}
+.msg .meta{display:flex;align-items:center;gap:6px;font-size:11px;color:#8b96ab;margin:0 5px 4px}
+.msg .meta b{font-size:12px;font-weight:600;color:#c3cbdb}
 .msg .bubble{padding:9px 12px;border-radius:16px;border:1px solid var(--line);
 background:var(--s2);box-shadow:var(--sh1);white-space:pre-wrap}
 .msg.me{align-self:flex-start;display:flex;flex-direction:column;align-items:flex-start}
@@ -126,6 +126,8 @@ background:var(--s2);box-shadow:var(--sh1);white-space:pre-wrap}
 color:var(--tx3);padding:3px 12px;border-radius:999px;background:rgba(255,255,255,.028);
 border:1px solid rgba(255,255,255,.04)}
 .msg .tm{font-variant-numeric:tabular-nums}
+.dup{font-size:10.5px;font-weight:600;color:#9aa6b8;background:rgba(255,255,255,.06);
+border:1px solid var(--line);border-radius:999px;padding:1px 6px;line-height:1.4}
 
 /* فاضي / تحميل / خطأ */
 .empty{margin:auto;text-align:center;padding:30px 20px;max-width:290px;animation:msgIn .3s var(--e) both}
@@ -259,7 +261,7 @@ line-height:1.65;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:ver
 .topic-tx:hover{color:#fff}
 .topic input{flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid rgba(125,140,255,.5);
 background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:none}
-.icon-btn.xs{width:28px;height:28px;font-size:12px;flex:0 0 auto;border:0;background:transparent;color:var(--tx3)}
+.icon-btn.xs{width:44px;height:44px;font-size:16px;flex:0 0 auto;border:0;background:transparent;color:var(--tx3)}
 .icon-btn.xs:hover{background:rgba(255,255,255,.06);color:var(--tx)}
 .topic-k{font-size:10px}
 .stall{display:flex;align-items:center;gap:6px;padding:4px 7px 8px;flex-wrap:wrap}
@@ -446,7 +448,7 @@ export const ROOM_HTML = `<!doctype html>
       return stl ? 'مفيش حد شغال دلوقتي · '+ar(stl)+(stl===1?' ساكت':' ساكتين') : 'مفيش حد شغال دلوقتي';
     }
     work.sort(function(a,b){ return (b.updated_at||0)-(a.updated_at||0); });
-    var top=work[0], txt=String(top.now||'').replace(/\s+/g,' ').trim();
+    var top=work[0], txt=String(top.now||'').replace(/\\s+/g,' ').trim();
     if(txt.length>64){ var cut=txt.slice(0,64); var sp=cut.lastIndexOf(' '); txt=(sp>28?cut.slice(0,sp):cut).trim()+'…'; }
     var rest=work.length-1;
     return top.name+(txt?' · '+txt:'')+(rest>0?' · +'+ar(rest)+' شغالين':'');
@@ -515,6 +517,27 @@ export const ROOM_HTML = `<!doctype html>
     }).join('');
   }
 
+  function normBody(x){
+    var str=String(x||'').toLowerCase(), out='';
+    for(var i=0;i<str.length;i++){
+      var c=str.charCodeAt(i);
+      if(c>=0x064B&&c<=0x0652) continue;
+      if((c>=48&&c<=57)||(c>=0x0600&&c<=0x06FF)||(c>=97&&c<=122)||c===32) out+=str[i];
+      else out+=' ';
+    }
+    return out.replace(/ +/g,' ').trim();
+  }
+  function nearSame(a,b,t){
+    var A=normBody(a), B=normBody(b);
+    if(!A||!B) return false;
+    if(A===B) return true;
+    var ta=A.split(' '), tb=B.split(' '), set={}, inter=0;
+    for(var i=0;i<tb.length;i++) set[tb[i]]=1;
+    for(var j=0;j<ta.length;j++){ if(set[ta[j]]) inter++; }
+    var denom=Math.min(ta.length,tb.length);
+    return denom>0 && inter/denom >= (t||0.6);
+  }
+
   function visible(s){
     var reseed=0;
     (s.messages||[]).forEach(function(m){ if(m.kind==='system' && String(m.body).indexOf('سياق جديد')>-1) reseed=m.id; });
@@ -522,8 +545,14 @@ export const ROOM_HTML = `<!doctype html>
     (s.messages||[]).forEach(function(m){
       if(m.kind==='system' && (PASS_RE.test(m.body) || String(m.body).indexOf('سياق جديد')>-1)) return;
       if(reseed && m.id<reseed && m.kind==='bot') return;
-      if(m.kind==='system'){ var b=String(m.body||''); if(b===lastSys) return; lastSys=b; } else { lastSys=''; }
-      out.push(m);
+      if(m.kind==='system'){ var b=String(m.body||''); if(b===lastSys) return; lastSys=b; out.push(m); return; }
+      lastSys='';
+      var prev=out[out.length-1];
+      if(prev && m.kind==='bot' && prev.kind==='bot' && prev.sender===m.sender){
+        var dt=Math.abs((Date.parse(m.created_at)||0)-(Date.parse(prev.created_at)||0));
+        if(dt<=10*60*1000 && nearSame(prev.body, m.body, 0.6)){ prev.dup=(prev.dup||1)+1; prev.id=m.id; return; }
+      }
+      out.push({id:m.id,sender:m.sender,kind:m.kind,body:m.body,created_at:m.created_at,dup:1});
     });
     return out;
   }
@@ -536,7 +565,8 @@ export const ROOM_HTML = `<!doctype html>
     var cls='msg '+(mine?'me':'bot '+(m.sender==='جيميناي'?'gem':'groq'));
     var who=mine?(NAME_MAP[norm(st.name)]||st.name||'أنت'):m.sender;
     return '<div class="'+cls+(fresh?' fresh':'')+'">'+
-      '<div class="meta"><b>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span></div>'+
+      '<div class="meta"><b>'+esc(who)+'</b><span class="tm">'+hm(m.created_at)+'</span>'+
+        ((m.dup&&m.dup>1)?'<span class="dup">×'+ar(m.dup)+'</span>':'')+'</div>'+
       '<div class="bubble" dir="auto">'+esc(m.body)+'</div></div>';
   }
 
@@ -631,8 +661,8 @@ export const ROOM_HTML = `<!doctype html>
     var sel=$('botProvider')?$('botProvider').value:'';
     Array.prototype.forEach.call(document.querySelectorAll('[data-provkey]'), function(el){ if(el.value) typedKeys[el.dataset.provkey]=el.value; });
     var keysHeld=provs.filter(function(p){ return p.hasKey; }).length;
-    $('rosterNote').textContent=(roster.length? roster.map(function(b){ return b.name; }).join(' و ')+' في الغرفة' : 'مفيش بوتات لسه');
-    $('provCount').textContent='مفاتيح عند '+ar(keysHeld)+' من '+ar(provs.length)+' مزوّدين';
+    $('rosterNote').textContent=(roster.length? roster.map(function(b){ return b.name; }).join(' و')+' في الغرفة' : 'مفيش بوتات لسه');
+    $('provCount').textContent=ar(keysHeld)+' من '+ar(provs.length)+' مزوّدين عندهم مفاتيح';
     $('rosterList').innerHTML=roster.map(function(b){
       var initial=String(b.name||'?').slice(0,1);
       var confirming=st.confirmId===b.id;
