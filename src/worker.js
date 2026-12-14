@@ -35,6 +35,20 @@ async function ensureSchema(env) {
   ]);
   try { await env.DB.prepare('ALTER TABLE lanes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')").run();
+  const provCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM providers').first();
+  if (!provCount || !provCount.n) {
+    const seed = [
+      ['gemini', 'Gemini', 'https://generativelanguage.googleapis.com/v1beta', 'gemini', 'https://aistudio.google.com/apikey'],
+      ['groq', 'Groq', 'https://api.groq.com/openai/v1', 'openai', 'https://console.groq.com/keys'],
+      ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai', 'https://openrouter.ai/keys'],
+      ['cerebras', 'Cerebras', 'https://api.cerebras.ai/v1', 'openai', 'https://cloud.cerebras.ai'],
+      ['mistral', 'Mistral', 'https://api.mistral.ai/v1', 'openai', 'https://console.mistral.ai/api-keys'],
+    ];
+    for (const r of seed) {
+      await env.DB.prepare('INSERT OR IGNORE INTO providers (slug, label, base_url, style, signup) VALUES (?, ?, ?, ?, ?)').bind(r[0], r[1], r[2], r[3], r[4]).run();
+    }
+  }
   const botCount = await env.DB.prepare('SELECT COUNT(*) AS n FROM bots').first();
   if (!botCount || !botCount.n) {
     for (const b of BOTS) {
@@ -57,11 +71,22 @@ async function putSetting(env, key, value) {
     .bind(key, value)
     .run();
 }
+async function getProviders(env) {
+  const rows = await env.DB.prepare('SELECT id, slug, label, base_url, style, signup FROM providers ORDER BY id').all();
+  return rows.results;
+}
+
+async function getKeyFor(env, slug) {
+  const stored = await getSetting(env, 'key_' + slug);
+  if (stored) return stored;
+  const envName = String(slug).toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
+  return env[envName] || '';
+}
+
 async function getKeys(env) {
-  return {
-    gemini: (await getSetting(env, 'key_gemini')) || env.GEMINI_API_KEY || '',
-    groq: (await getSetting(env, 'key_groq')) || env.GROQ_API_KEY || '',
-  };
+  const out = {};
+  for (const p of await getProviders(env)) out[p.slug] = await getKeyFor(env, p.slug);
+  return out;
 }
 
 async function touch(env, name, kind) {
@@ -158,7 +183,8 @@ async function getState(env, url) {
     lanes: lanes.results,
     steps: steps.results,
     roster: await getBots(env),
-    maxBots: MAX_BOTS,
+    providers: (await getProviders(env)).map((p) => ({ slug: p.slug, label: p.label, signup: p.signup, hasKey: !!keys[p.slug] })),
+    maxBots: Math.max(2, Object.values(keys).filter(Boolean).length * 2),
     bots: (await getBots(env)).map((b) => ({ id: b.id, name: b.name, provider: b.provider, model: b.model, enabled: !!b.enabled, ready: !!keys[b.provider] })),
   };
 }
@@ -189,9 +215,6 @@ async function say(env, request) {
   const client = String(body.client || '').trim().slice(0, 64) || 'anon';
   const since = Date.now() - 3600000;
   const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM rate WHERE client = ? AND ts > ?').bind(client, since).first();
-  if (!stopped && used && used.n >= MAX_ROUNDS_PER_HOUR) {
-    return { error: 'limit', message: 'وصلت حد ١٠ جولات في الساعة. استنى شويّة وكمّل.' };
-  }
   if (!stopped) await env.DB.prepare('INSERT INTO rate (client, ts) VALUES (?, ?)').bind(client, Date.now()).run();
   const id = await addMessage(env, name, 'human', text);
   if (stopped) {
@@ -232,6 +255,12 @@ async function stepRound(env) {
     return { idle: true, noroster: true };
   }
   const bot = roster[(cur.turn_no - 1) % roster.length];
+  const providers = await getProviders(env);
+  const provider = providers.find((p) => p.slug === bot.provider);
+  if (!provider) {
+    await addMessage(env, 'النظام', 'system', '⚠️ مزوّد ' + bot.provider + ' مش موجود');
+    return { ran: true, bot: bot.name, error: true };
+  }
   const keys = await getKeys(env);
   const [msgs, tasks] = await Promise.all([
     env.DB.prepare('SELECT id, sender, kind, body FROM messages ORDER BY id DESC LIMIT 14').all(),
@@ -239,9 +268,16 @@ async function stepRound(env) {
   ]);
   let reply = '';
   try {
-    reply = await askModel(bot, systemPrompt(bot), userPrompt(bot, msgs.results.reverse(), tasks.results), keys[bot.provider]);
+    reply = await askModel(provider, bot, systemPrompt(bot), userPrompt(bot, msgs.results.reverse(), tasks.results), keys[provider.slug]);
   } catch (e) {
-    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مقدرش يرد دلوقتي (' + String((e && e.message) || e).slice(0, 120) + ')');
+    const msg = String((e && e.message) || e);
+    if (msg.includes('429')) {
+      await setLane(env, bot.name, { status: 'واقف', now: 'المزوّد رجّع 429 — استنى شويّة', stopped: false });
+      await env.DB.prepare('INSERT INTO steps (lane, body, created_at) VALUES (?, ?, ?)')
+        .bind(bot.name, 'حد المزوّد خلص (429) فوقفت مؤقتًا', new Date().toISOString())
+        .run();
+    }
+    await addMessage(env, 'النظام', 'system', '⚠️ ' + bot.name + ' مقدرش يرد دلوقتي (' + msg.slice(0, 120) + ')');
     return { ran: true, bot: bot.name, error: true };
   }
   const { body, tasks: newTasks, dones } = parseActions(reply);
@@ -273,10 +309,14 @@ async function stepRound(env) {
 }
 
 // تشغيل الجولة كاملة في الخلفية (بحد زمني) عشان الغرفة تكمل لو القائد قفل الصفحة.
+// فاصل صغير بين رد ورد عشان المفاتيح المجانية ما تتضربش ورا بعضها.
+const GAP_MS = 2500;
+
 async function runRound(env, budgetMs) {
   const deadline = Date.now() + budgetMs;
   for (let i = 0; i < MAX_TURNS + 2; i++) {
     if (Date.now() > deadline) break;
+    if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
     const res = await stepRound(env);
     if (!res.ran) break;
   }
@@ -388,7 +428,10 @@ async function postBot(env, request) {
   const name = String(body.name || '').trim().slice(0, 24);
   const provider = String(body.provider || '').trim().toLowerCase();
   const model = String(body.model || '').trim().slice(0, 80);
-  if (!name || !['gemini', 'groq'].includes(provider) || !model) return { error: 'لازم اسم ومزوّد وموديل' };
+  const provs = await getProviders(env);
+  const prov = provs.find((p) => p.slug === provider);
+  if (!name || !prov || !model) return { error: 'لازم اسم ومزوّد وموديل' };
+  if (!(await getKeyFor(env, provider))) return { error: 'مفيش مفتاح لـ ' + prov.label + '. ضيف المفتاح من «المزوّدين والمفاتيح» الأول.' };
   if (all.length >= MAX_BOTS) return { error: 'الحد ' + MAX_BOTS + ' بوتات على المفتاحين اللي عندنا. لو عايز أكتر لازم مفتاح جديد.' };
   try {
     await env.DB.prepare('INSERT INTO bots (name, provider, model) VALUES (?, ?, ?)').bind(name, provider, model).run();
@@ -396,6 +439,33 @@ async function postBot(env, request) {
     return { error: 'الاسم ده موجود بالفعل' };
   }
   return { ok: true, bots: await getBots(env), max: MAX_BOTS };
+}
+
+async function postProvider(env, request) {
+  const body = await request.json().catch(() => ({}));
+  if (body.setKey) {
+    const slug = String(body.setKey).trim().toLowerCase();
+    const key = String(body.key || '').trim();
+    if (!slug || !key) return { error: 'لازم مزوّد ومفتاح' };
+    const prov = (await getProviders(env)).find((p) => p.slug === slug);
+    if (!prov) return { error: 'المزوّد مش موجود' };
+    await putSetting(env, 'key_' + slug, key);
+    return { ok: true, slug, hasKey: true };
+  }
+  const label = String(body.label || '').trim().slice(0, 30);
+  const baseUrl = String(body.baseUrl || '').trim().replace(/\/$/, '');
+  const key = String(body.key || '').trim();
+  if (!label || !baseUrl || !key) return { error: 'لازم اسم ولينك ومفتاح' };
+  const slug = String(body.slug || label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'prov' + Date.now();
+  try {
+    await env.DB.prepare('INSERT INTO providers (slug, label, base_url, style, signup) VALUES (?, ?, ?, ?, ?)')
+      .bind(slug, label, baseUrl, body.style === 'gemini' ? 'gemini' : 'openai', String(body.signup || '').slice(0, 120))
+      .run();
+  } catch (e) {
+    return { error: 'المزوّد موجود بالفعل' };
+  }
+  await putSetting(env, 'key_' + slug, key);
+  return { ok: true, slug };
 }
 
 async function clearRoom(env, request) {
@@ -449,7 +519,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -466,6 +536,7 @@ export default {
       if (request.method === 'POST' && p === '/api/lane') return json(await postLane(env, request));
       if (request.method === 'POST' && p === '/api/assign') return json(await assignTask(env, request));
       if (request.method === 'POST' && p === '/api/bots') return json(await postBot(env, request));
+      if (request.method === 'POST' && p === '/api/providers') return json(await postProvider(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));

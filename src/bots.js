@@ -56,11 +56,12 @@ export function userPrompt(bot, messages, tasks) {
   return lines.join('\n');
 }
 
-export async function askModel(bot, system, user, key) {
-  if (!key) throw new Error('no key for ' + bot.provider);
+export async function askModel(provider, bot, system, user, key) {
+  if (!key) throw new Error('no key for ' + provider.slug);
   const timeout = AbortSignal.timeout(25000);
-  if (bot.provider === 'gemini') {
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + bot.model + ':generateContent?key=' + encodeURIComponent(key);
+  const base = String(provider.base_url || '').replace(/\/$/, '');
+  if (provider.style === 'gemini') {
+    const url = base + '/models/' + bot.model + ':generateContent?key=' + encodeURIComponent(key);
     const r = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -72,12 +73,12 @@ export async function askModel(bot, system, user, key) {
       }),
     });
     const j = await r.json();
-    if (!r.ok) throw new Error('gemini ' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
+    if (!r.ok) throw new Error(provider.slug + ' ' + r.status + ' ' + JSON.stringify(j).slice(0, 160));
     const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
     return parts.map((p) => p.text || '').join('').trim();
   }
-  // groq (OpenAI-compatible)
-  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  // أي مزوّد متوافق مع OpenAI: /chat/completions
+  const r = await fetch(base + '/chat/completions', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
     signal: timeout,
@@ -92,7 +93,7 @@ export async function askModel(bot, system, user, key) {
     }),
   });
   const j = await r.json();
-  if (!r.ok) throw new Error('groq ' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
+  if (!r.ok) throw new Error(provider.slug + ' ' + r.status + ' ' + JSON.stringify(j).slice(0, 160));
   return ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
 }
 
