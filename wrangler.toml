@@ -5,7 +5,7 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "team-room"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "fb081b9b-58be-486e-947d-579f8d2c2f88"
 
 [triggers]
 crons = ["*/1 * * * *"]
