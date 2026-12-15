@@ -540,7 +540,7 @@ async function stepRound(env) {
   const topic = (await getSetting(env, 'topic')) || DEFAULT_TOPIC;
   const spec = BOTS.find((b) => b.name === bot.name) || {};
   const aliases = [bot.name].concat(spec.aliases || []);
-  const lastHuman = await env.DB.prepare("SELECT id, body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
+  const lastHuman = await env.DB.prepare("SELECT id, sender, body FROM messages WHERE kind = 'human' ORDER BY id DESC LIMIT 1").first();
   const mentioned = !!lastHuman && aliases.some((a) => String(lastHuman.body || '').toLowerCase().includes(String(a).toLowerCase()));
   const streak = await passStreak(env, bot);
   // مرّر الدور من غير ما نكلّم الموديل: البوت اتكلم بعد آخر رسالة بشرية خلاص.

@@ -342,6 +342,25 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S24g', 'and the question is flagged', true, usr.includes('سؤال'));
 }
 
+// 25 — both bots, not just the first, get the guest and the question
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('ناقد (ضيف)','human','أنا متأكد إن الدمج خلص. صح ولا أنا غلطان؟',?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 3);
+  queueModel(reply.okGemini('لأ، مش صح يا ناقد؛ الدمج لسه في S62.'), reply.okOpenAI('مش صح يا ناقد، الدمج لسه شغال.'));
+  const before = modelCalls.length;
+  await tick(R);
+  await tick(R);
+  const sent = modelCalls.slice(before);
+  const second = sent.filter((c) => String(c.url).includes('groq')).map((c) => String(c.init && c.init.body || ''));
+  check('S25', 'two turns reach two different bots', 2, R.db.q("SELECT id FROM messages WHERE kind='bot'").length);
+  check('S25b', 'the second bot is actually called', true, second.length >= 1);
+  check('S25c', 'the second bot gets the guest name too', true, second.length >= 1 && second[0].includes('ناقد (ضيف)'));
+  check('S25d', 'and is told the speaker is not Mazen', true, second.length >= 1 && second[0].includes('مش مازن'));
+  check('S25e', 'and gets the correction rule', true, second.length >= 1 && second[0].includes('مش صح'));
+  check('S25f', 'and the question is flagged for it', true, second.length >= 1 && second[0].includes('سؤال'));
+}
+
 // 12 — a cold start does not rewrite the room
 {
   const R = await makeRoom();
