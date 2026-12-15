@@ -6,7 +6,9 @@
     "dev": "wrangler dev",
     "deploy": "node scripts/predeploy.mjs && npx wrangler deploy",
     "test": "node test/server.test.mjs && node test/client.test.mjs && node test/owner-flow.test.mjs",
-    "predeploy": "node scripts/predeploy.mjs"
+    "predeploy": "node scripts/predeploy.mjs",
+    "deploy:prep": "node scripts/predeploy.mjs && npx wrangler deploy",
+    "deploy:locked": "node scripts/predeploy.mjs --locked && npx wrangler deploy --env locked"
   },
   "devDependencies": {
     "jsdom": "^31.3.0",

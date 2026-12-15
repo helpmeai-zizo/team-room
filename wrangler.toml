@@ -9,3 +9,19 @@ database_id = "fb081b9b-58be-486e-947d-579f8d2c2f88"
 
 [triggers]
 crons = ["*/1 * * * *"]
+
+# إعداد التحضير: الغرفة زي ما هي، وشرط الخصوصية مقفول صراحة.
+[vars]
+PRIVATE_REQUIRED = "0"
+
+# إعداد النشر المقفول: الخصوصية إلزامية على مستوى النشر، مش إعداد جوّه القاعدة.
+[env.locked]
+name = "team-room"
+[env.locked.vars]
+PRIVATE_REQUIRED = "1"
+[[env.locked.d1_databases]]
+binding = "DB"
+database_name = "team-room"
+database_id = "fb081b9b-58be-486e-947d-579f8d2c2f88"
+[env.locked.triggers]
+crons = ["*/1 * * * *"]
