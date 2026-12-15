@@ -779,8 +779,14 @@ async function dismissSuggestion(env, request) {
 async function privateState(env) {
   // شرط على مستوى النشر: بيتغلب على أي إعداد جوّه قاعدة البيانات،
   // فلو رجعت نسخة قديمة من القاعدة الغرفة ما تفتحش.
-  if (String(env.PRIVATE_REQUIRED || '').trim() === '1') {
+  const req = String(env.PRIVATE_REQUIRED || '').trim();
+  if (req === '1') {
     return { on: true, configured: true, invalid: false, raw: 'env', activated: true, forced: true };
+  }
+  // إعداد التحضير (0) مرفوض بعد التفعيل: التفعيل مش بيتشال بنشر تحضير.
+  if (req === '0') {
+    const activatedNow = String((await getSetting(env, 'private_activated')) || '') === '1';
+    if (activatedNow) return { on: true, configured: true, invalid: false, raw: 'env-prep-refused', activated: true, forced: true, prepRefused: true };
   }
   const raw = await getSetting(env, 'private_mode');
   const activated = String((await getSetting(env, 'private_activated')) || '') === '1';

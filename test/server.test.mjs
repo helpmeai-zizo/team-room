@@ -524,6 +524,19 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   delete R.env.PRIVATE_REQUIRED;
 }
 
+// 27e — نشر تحضير بعد التفعيل ما بيفتحش الغرفة
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_activated','1')").run();
+  R.env.PRIVATE_REQUIRED = '0';
+  const st = await R.call('GET', '/api/privacy');
+  check('P20', 'a prep deploy after activation is refused by the room itself', 'private', (st.json || {}).mode);
+  check('P20b', 'and it says why', true, (st.json || {}).forced === true);
+  const anon = await R.call('GET', '/api/state');
+  check('P20c', 'and nobody gets in without a session', 403, anon.status);
+  delete R.env.PRIVATE_REQUIRED;
+}
+
 // 26b — الوضع المقفول مقفول: الغرفة المفتوحة زي ما هي
 {
   const R = await makeRoom();

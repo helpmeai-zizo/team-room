@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "node scripts/predeploy.mjs && npx wrangler deploy",
+    "deploy": "node scripts/predeploy.mjs --locked && npx wrangler deploy --env locked",
     "test": "node test/server.test.mjs && node test/client.test.mjs && node test/owner-flow.test.mjs",
     "predeploy": "node scripts/predeploy.mjs",
-    "deploy:prep": "node scripts/predeploy.mjs && npx wrangler deploy",
+    "deploy:prep": "node scripts/predeploy.mjs --prep && npx wrangler deploy",
     "deploy:locked": "node scripts/predeploy.mjs --locked && npx wrangler deploy --env locked"
   },
   "devDependencies": {
