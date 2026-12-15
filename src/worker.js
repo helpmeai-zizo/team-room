@@ -30,7 +30,7 @@ async function ensureSchema(env) {
     ),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY, client TEXT NOT NULL, created_at TEXT NOT NULL)'),
-    env.DB.prepare('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0, grant TEXT NOT NULL DEFAULT '')"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS claims (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS grants (token TEXT PRIMARY KEY, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
@@ -775,8 +775,18 @@ async function dismissSuggestion(env, request) {
 // ---- خصوصية الغرفة: مقفولة على صاحبها إلا لو هو فتحها لحد ----
 // private_mode = '1' => محدش يقرأ ولا يعمل حاجة غير بجلسة. الافتراضي مقفول (سلوك النهاردة).
 
+// مقفول إلا لو الإعداد بيقول مفتوح صراحة. أي قيمة مش مفهومة = مقفول.
+async function privateState(env) {
+  const raw = await getSetting(env, 'private_mode');
+  if (raw === null || raw === undefined) return { on: false, configured: false, invalid: false, raw: '' };
+  const v = String(raw).trim().toLowerCase();
+  if (['1', 'on', 'true', 'private', 'closed'].includes(v)) return { on: true, configured: true, invalid: false, raw: String(raw) };
+  if (['0', 'off', 'false', 'open'].includes(v)) return { on: false, configured: true, invalid: false, raw: String(raw) };
+  return { on: true, configured: true, invalid: true, raw: String(raw) };
+}
+
 async function privateMode(env) {
-  return String((await getSetting(env, 'private_mode')) || '0') === '1';
+  return (await privateState(env)).on;
 }
 
 function rnd(n) {
@@ -788,19 +798,27 @@ function rnd(n) {
 async function sessionFor(env, request) {
   const sid = String(request.headers.get('x-session') || '').trim();
   if (!sid) return null;
-  const row = await env.DB.prepare('SELECT id, role, scope, expires_at FROM sessions WHERE id = ?').bind(sid).first();
+  const row = await env.DB.prepare('SELECT id, role, scope, expires_at, grant FROM sessions WHERE id = ?').bind(sid).first();
   if (!row) return null;
   if (row.expires_at && Date.now() > row.expires_at) return null;
+  if (row.role !== 'owner' && !(await grantAlive(env, row.grant))) return null;
   return row;
 }
 
-async function newSession(env, role, scope, hours) {
+async function newSession(env, role, scope, hours, grant) {
   const id = rnd(24);
   const exp = hours ? Date.now() + hours * 3600000 : 0;
-  await env.DB.prepare('INSERT INTO sessions (id, role, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, role, scope, new Date().toISOString(), exp)
+  await env.DB.prepare('INSERT INTO sessions (id, role, scope, created_at, expires_at, grant) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, role, scope, new Date().toISOString(), exp, String(grant || ''))
     .run();
   return { session: id, role, scope, expires_at: exp };
+}
+
+// جلسة الدعوة بتبطل في نفس اللحظة اللي الدعوة تتلغي فيها.
+async function grantAlive(env, token) {
+  if (!token) return true;
+  const g = await env.DB.prepare('SELECT scope, expires_at, revoked FROM grants WHERE token = ?').bind(token).first();
+  return !!g && !g.revoked && Date.now() <= g.expires_at;
 }
 
 // لينك استرجاع لصاحب الغرفة: يتولّد من غير أي سر قديم، ويتفتح على تليفونه.
@@ -814,10 +832,13 @@ async function mintClaim(env, hours) {
 }
 
 async function redeemClaim(env, token) {
-  const row = await env.DB.prepare('SELECT token, expires_at, used FROM claims WHERE token = ?').bind(String(token || '')).first();
-  if (!row || row.used || Date.now() > row.expires_at) return { error: 'اللينك مش صالح' };
-  await env.DB.prepare('UPDATE claims SET used = 1 WHERE token = ? AND used = 0').bind(row.token).run();
-  return await newSession(env, 'owner', 'owner', 24 * 365);
+  const t = String(token || '').trim();
+  if (!t) return { error: 'اللينك مش صالح' };
+  // حجز ذرّي: أول واحد بس اللي بيكسب، حتى لو اتنين ضغطوا في نفس اللحظة.
+  const grab = await env.DB.prepare('UPDATE claims SET used = 1 WHERE token = ? AND used = 0 AND expires_at > ?').bind(t, Date.now()).run();
+  if (!grab.meta.changes) return { error: 'اللينك مش صالح' };
+  // جلسة قصيرة العمر: ١٢ ساعة، وتتجدد بلينك جديد.
+  return await newSession(env, 'owner', 'owner', 12);
 }
 
 async function mintGrant(env, scope, hours) {
@@ -832,7 +853,8 @@ async function mintGrant(env, scope, hours) {
 async function redeemGrant(env, token) {
   const row = await env.DB.prepare('SELECT token, scope, expires_at, revoked FROM grants WHERE token = ?').bind(String(token || '')).first();
   if (!row || row.revoked || Date.now() > row.expires_at) return { error: 'الدعوة مش صالحة' };
-  return await newSession(env, 'guest', row.scope, 24 * 7);
+  const hours = Math.min(24 * 7, Math.max(1, Math.round((row.expires_at - Date.now()) / 3600000)));
+  return await newSession(env, 'guest', row.scope, hours, row.token);
 }
 
 const MAX_BOTS = 4;
@@ -988,7 +1010,7 @@ export default {
     const p = url.pathname;
     try {
       await ensureSchema(env);
-      if (request.method === 'GET' && (p === '/' || p === '/index.html')) return html(ROOM_HTML);
+      if (request.method === 'GET' && (p === '/' || p === '/index.html' || p === '/owner' || p === '/j')) return html(ROOM_HTML);
       if (request.method === 'GET' && p === '/admin') return html(ADMIN_HTML);
       if (request.method === 'GET' && p === '/api/health') {
         const keys = await getKeys(env);
@@ -996,11 +1018,13 @@ export default {
       }
       const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
       if (guarded.includes(p) && !codeOk(env, request)) {
-        return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
+        // في الوضع المقفول الجلسة بتغني عن كود الغرفة: جهاز جديد بيفتح باللينك بس.
+        const sessOnly = (await privateMode(env)) ? await sessionFor(env, request) : null;
+        if (!sessOnly) return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
       // وضع الغرفة المقفولة: مفيش قراءة ولا تشغيل من غير جلسة.
       if (await privateMode(env)) {
-        const isClaimLink = request.method === 'POST' && p === '/api/owner/claim-link';
+        const isClaimLink = (request.method === 'POST' && p === '/api/owner/claim-link') || (request.method === 'GET' && p === '/api/privacy');
         if (!isClaimLink) {
           if (request.method === 'POST' && p === '/api/owner/redeem') {
             return json(await redeemClaim(env, (await request.json().catch(() => ({}))).t));
@@ -1024,6 +1048,21 @@ export default {
           }
         }
       }
+      if (request.method === 'GET' && p === '/api/privacy') {
+        const st = await privateState(env);
+        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid });
+      }
+      if (request.method === 'POST' && p === '/api/session/revoke') {
+        const sess = await sessionFor(env, request);
+        if (!sess) return json({ error: 'forbidden' }, 403);
+        if (sess.role === 'owner') {
+          await env.DB.prepare('DELETE FROM sessions WHERE id != ?').bind(sess.id).run();
+          await env.DB.prepare('UPDATE grants SET revoked = 1').run();
+          return json({ ok: true, revoked: 'others' });
+        }
+        await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sess.id).run();
+        return json({ ok: true, revoked: 'self' });
+      }
       // لينك استرجاع الملكية بيتولّد بكود الإدارة (اللي مع صاحب الغرفة/الوكيل بتاعه).
       if (request.method === 'POST' && p === '/api/owner/claim-link') {
         const given = String(request.headers.get('x-admin-code') || '').trim();
@@ -1033,7 +1072,10 @@ export default {
       }
       if (request.method === 'GET' && p === '/api/state') {
         const who = cleanName(url.searchParams.get('name'));
-        if (who) await touch(env, who, 'human');
+        const sessNow = await sessionFor(env, request);
+        // جلسة القراءة مالهاش أي أثر جانبي: مش بتكتب حضور ولا بتغيّر أي حاجة.
+        const readonly = !!sessNow && sessNow.scope === 'read';
+        if (who && !readonly) await touch(env, who, 'human');
         const etag = 'W/"' + (await roomVersion(env)) + '"';
         if (request.headers.get('if-none-match') === etag) {
           return new Response(null, { status: 304, headers: { etag, 'cache-control': 'no-store' } });

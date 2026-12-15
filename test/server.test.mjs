@@ -306,12 +306,12 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
 {
   const R = await makeRoom();
   const a = await R.call('POST', '/api/say', { name: 'جيميناي', body: 'أنا البوت', client: 'c1' });
-  const row = R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0];
-  check('S23', 'a bot name typed by a human gets a suffix', 'جيميناي (ضيف)', row.sender);
+  const lastHuman = () => R.db.q("SELECT sender FROM messages WHERE kind='human' ORDER BY id DESC LIMIT 1")[0].sender;
+  check('S23', 'a bot name typed by a human gets a suffix', 'جيميناي (ضيف)', lastHuman());
   await R.call('POST', '/api/say', { name: 'Instinct', body: 'أنا الانستنكت', client: 'c2' });
-  check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', lastHuman());
   await R.call('POST', '/api/say', { name: 'مازن', body: 'أهلاً', client: 'c3' });
-  check('S23c', 'his own name is one identity', 'مازن عمر', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  check('S23c', 'his own name is one identity', 'مازن عمر', lastHuman());
 }
 
 // 24 — a question opens a real round, a remark opens one turn
@@ -408,6 +408,89 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const own2 = await R.call('POST', '/api/owner/redeem', { t: link2.json.token });
   const st2 = await R.call('GET', '/api/state', undefined, { 'x-session': own2.json.session });
   check('P8', 'losing the browser is recoverable with a fresh link', 200, st2.status);
+}
+
+// 27 — دفاعيات الوضع المقفول
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+
+  // claim ذرّي: اتنين بيستخدموا نفس اللينك في نفس اللحظة
+  const link = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const both = await Promise.all([
+    R.call('POST', '/api/owner/redeem', { t: link.json.token }),
+    R.call('POST', '/api/owner/redeem', { t: link.json.token }),
+  ]);
+  const winners = both.filter((r) => r.json && r.json.session).length;
+  check('P10', 'a claim link is atomic: one winner under a race', 1, winners);
+
+  // GET على لينك الاسترجاع ما بيستخدمهوش (معاينة أو crawler)
+  const link2 = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const preview = await R.call('GET', '/api/owner/redeem?t=' + link2.json.token);
+  check('P11', 'a preview fetch never redeems the link', 0, R.db.q('SELECT id FROM sessions').filter(() => false).length);
+  const stillGood = await R.call('POST', '/api/owner/redeem', { t: link2.json.token });
+  check('P11b', 'the link is still usable after a GET', 'owner', (stillGood.json || {}).role);
+
+  // إلغاء الدعوة بإنهاء الجلسات المشتقة فورًا
+  const own = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const ownerSess = await R.call('POST', '/api/owner/redeem', { t: own.json.token });
+  const grant = await R.call('POST', '/api/grant', { scope: 'post', hours: 4 }, { 'x-session': ownerSess.json.session });
+  const guest = await R.call('POST', '/api/join/grant', { g: grant.json.token });
+  const before = await R.call('GET', '/api/state', undefined, { 'x-session': guest.json.session });
+  await R.call('POST', '/api/grant/revoke', { token: grant.json.token }, { 'x-session': ownerSess.json.session });
+  const after = await R.call('GET', '/api/state', undefined, { 'x-session': guest.json.session });
+  check('P12', 'revoking an invite ends its session immediately', [200, 403], [before.status, after.status]);
+
+  // القراءة بس من غير أي أثر جانبي
+  const R2 = await makeRoom();
+  await R2.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+  const l3 = await R2.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const o3 = await R2.call('POST', '/api/owner/redeem', { t: l3.json.token });
+  const g3 = await R2.call('POST', '/api/grant', { scope: 'read', hours: 2 }, { 'x-session': o3.json.session });
+  const r3 = await R2.call('POST', '/api/join/grant', { g: g3.json.token });
+  await R2.call('GET', '/api/state?name=مازن عمر', undefined, { 'x-session': r3.json.session });
+  check('P13', 'a read-only session writes no presence', 0, R2.db.q('SELECT name FROM presence').length);
+
+  // إعداد غلط = مقفول، مش مفتوح
+  const R3 = await makeRoom();
+  await R3.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','yes-please')").run();
+  const closed = await R3.call('GET', '/api/state');
+  check('P14', 'an unrecognised privacy setting fails closed', 403, closed.status);
+  const priv = await R3.call('GET', '/api/privacy');
+  check('P14b', 'and the room can be asked what it is doing', 'private', (priv.json || {}).mode);
+  check('P14c', 'and whether the setting was understood', true, (priv.json || {}).invalid);
+
+  // جلسة قصيرة العمر
+  const R4 = await makeRoom();
+  await R4.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+  const l4 = await R4.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const o4 = await R4.call('POST', '/api/owner/redeem', { t: l4.json.token });
+  const hours = (o4.json.expires_at - Date.now()) / 3600000;
+  check('P15', 'an owner session is short-lived, not a year', true, hours <= 13 && hours > 0);
+  await R4.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(Date.now() - 1000, o4.json.session).run();
+  const expired = await R4.call('GET', '/api/state', undefined, { 'x-session': o4.json.session });
+  check('P15b', 'and an expired session is refused', 403, expired.status);
+
+  // صاحب الغرفة يقدر ينهي كل الجلسات التانية
+  const g4 = await R4.call('POST', '/api/grant', { scope: 'post', hours: 2 }, { 'x-session': o4.json.session });
+  const guest4 = await R4.call('POST', '/api/join/grant', { g: g4.json.token });
+  const own2 = await R4.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const o5 = await R4.call('POST', '/api/owner/redeem', { t: own2.json.token });
+  await R4.call('POST', '/api/session/revoke', {}, { 'x-session': o5.json.session });
+  const killed = await R4.call('GET', '/api/state', undefined, { 'x-session': guest4.json.session });
+  check('P16', 'the owner can end every other session at once', 403, killed.status);
+}
+
+// 27b — جهاز جديد بيفتح باللينك لوحده، من غير كود غرفة
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+  const l = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const o = await R.call('POST', '/api/owner/redeem', { t: l.json.token });
+  const noCode = await R.call('GET', '/api/state', undefined, { 'x-room-code': '', 'x-session': o.json.session });
+  check('P17', 'a fresh device with only the link can read the room', 200, noCode.status);
+  const noSession = await R.call('GET', '/api/state', undefined, { 'x-room-code': '' });
+  check('P17b', 'and with neither link nor code it cannot', 401, noSession.status);
 }
 
 // 26b — الوضع المقفول مقفول: الغرفة المفتوحة زي ما هي

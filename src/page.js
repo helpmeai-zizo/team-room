@@ -426,7 +426,9 @@ export const ROOM_HTML = `<!doctype html>
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
   function hdr(){ var o={'content-type':'application/json','x-room-code':st.code,'x-client':st.client};
-    if(st.admin) o['x-admin-code']=st.admin; return o; }
+    if(st.admin) o['x-admin-code']=st.admin;
+    var sess=localStorage.getItem('room_session'); if(sess) o['x-session']=sess;
+    return o; }
   function busyTyping(){
     var a=document.activeElement; if(!a) return false; var id=a.id||'';
     return id==='input'||id==='laneTask'||id==='botName'||id==='botModel'||id==='provLabel'||id==='provUrl'||id==='provKey'||id==='adminCode'||!!(a.dataset&&a.dataset.provkey);
@@ -452,6 +454,30 @@ export const ROOM_HTML = `<!doctype html>
     var el=$('typing'); if(el) el.innerHTML='<span>'+esc(msg)+'</span>';
   }
   function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; document.body.classList.remove('booting'); }
+
+  // اللينكات بتيجي في الـ fragment (#t= / #g=) مش في الـ query، عشان ما تتسربش في لوج ولا في معاينة.
+  function takeToken(){
+    var h=String(location.hash||'').replace(/^#/,'');
+    if(!h) return null;
+    var out={};
+    h.split('&').forEach(function(kv){ var p=kv.split('='); if(p[0]) out[p[0]]=decodeURIComponent(p[1]||''); });
+    return (out.t||out.g)?out:null;
+  }
+  function clearToken(){ try{ history.replaceState(null,'',location.pathname); }catch(e){} }
+
+  function redeem(){
+    var tk=takeToken(); if(!tk) return Promise.resolve(false);
+    var url=tk.t?'/api/owner/redeem':'/api/join/grant';
+    var body=tk.t?{t:tk.t}:{g:tk.g};
+    return fetch(url,{method:'POST',headers:{'content-type':'application/json','x-room-code':st.code||localStorage.getItem('room_code')||''},body:JSON.stringify(body)})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        clearToken();
+        if(j && j.session){ localStorage.setItem('room_session', j.session); return true; }
+        $('gateMsg').textContent=(j&&j.error)||'اللينك مش صالح';
+        return false;
+      }).catch(function(){ clearToken(); $('gateMsg').textContent='مش قادر أوصل بالغرفة'; return false; });
+  }
 
   function projectLanes(s){
     // بطاقات البوتات مش مسارات شغل: ما تظهرش في الملخص ولا في إنذار السكوت.
@@ -750,6 +776,7 @@ export const ROOM_HTML = `<!doctype html>
     return fetch('/api/state' + q, {headers: h}).then(function(r){
       if(r.status === 304){ st.fails=0; $('conn').classList.add('on'); $('netbar').classList.add('hidden'); return { unchanged:true }; }
       if(r.status === 401){ gate('اكتب كود الغرفة علشان تدخل'); return null; }
+      if(r.status === 403){ gate('الغرفة مقفولة على صاحبها. افتح لينك الدخول اللي وصلك.'); return null; }
       if(!r.ok) throw new Error('http '+r.status);
       var tag = r.headers.get('etag'); if(tag) st.etag = tag;
       return r.json();
@@ -968,6 +995,16 @@ export const ROOM_HTML = `<!doctype html>
     return;
   }
 
+  // لينك دخول أو استرجاع ملكية في الـ fragment: بنستبدله بجلسة، وبعدين بنمسحه من العنوان.
+  if(takeToken()){
+    document.body.classList.remove('booting');
+    redeem().then(function(ok){
+      if(!ok) return;
+      if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
+      load(); POLL=setInterval(load, 2500);
+    });
+    return;
+  }
   if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
   load(); POLL=setInterval(load, 2500);
   document.addEventListener('visibilitychange', function(){
