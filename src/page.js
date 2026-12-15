@@ -453,8 +453,14 @@ export const ROOM_HTML = `<!doctype html>
   }
   function gate(m){ $('join').classList.remove('hidden'); $('app').classList.add('hidden'); $('gateMsg').textContent = m || ''; document.body.classList.remove('booting'); }
 
+  function projectLanes(s){
+    // بطاقات البوتات مش مسارات شغل: ما تظهرش في الملخص ولا في إنذار السكوت.
+    var roster=(s.roster||[]).map(function(b){ return b.name; });
+    return (s.lanes||[]).filter(function(L){ return roster.indexOf(L.name)<0; });
+  }
+
   function railSum(s){
-    var lanes=s.lanes||[];
+    var lanes=projectLanes(s);
     if(!lanes.length) return 'مفيش مسارات لسه';
     var work=lanes.filter(function(L){ return laneState(L)==='work'; });
     if(!work.length){
@@ -485,7 +491,7 @@ export const ROOM_HTML = `<!doctype html>
     var working=(Number(s.pending)||0)>0 || (lastBot && Date.now()-lastBot < 10*60*1000);
     if(!working){ el.classList.add('hidden'); el.dataset.lane=''; return; }
     var best=null;
-    (s.lanes||[]).forEach(function(L){ if(laneState(L)==='stall' && (!best || (L.updated_at||0)<(best.updated_at||0))) best=L; });
+    projectLanes(s).forEach(function(L){ if(laneState(L)==='stall' && (!best || (L.updated_at||0)<(best.updated_at||0))) best=L; });
     if(!best){ el.classList.add('hidden'); el.dataset.lane=''; return; }
     el.dataset.lane=best.name;
     $('stallTx').innerHTML='<b>'+esc(best.name)+'</b> ساكت من '+silentFor(best.updated_at)+' — مش بيشتغل';
