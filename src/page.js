@@ -464,7 +464,10 @@ export const ROOM_HTML = `<!doctype html>
     work.sort(function(a,b){ return (b.updated_at||0)-(a.updated_at||0); });
     var top=work[0], txt=String(top.now||'').replace(/\\s+/g,' ').trim();
     if(txt.length>52){ var cut=txt.slice(0,52); var sp=cut.lastIndexOf(' '); txt=(sp>24?cut.slice(0,sp):cut).trim()+'…'; }
-    return top.name+(txt?' · '+txt:'');
+    // مين كمان شغال: أسماء مش عدّاد. الرقم اللي مش متأكدين منه أسوأ من سكوت.
+    var others=work.slice(1,3).map(function(L){ return L.name; });
+    var more=work.length>3?' وغيرهم':'';
+    return top.name+(txt?' · '+txt:'')+(others.length?' · ومعاهم '+others.join(' و')+more:'');
   }
 
   function renderTopic(s){
