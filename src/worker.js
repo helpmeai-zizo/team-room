@@ -31,7 +31,7 @@ async function ensureSchema(env) {
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY, client TEXT NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0, grant TEXT NOT NULL DEFAULT '')"),
-    env.DB.prepare('CREATE TABLE IF NOT EXISTS claims (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS claims (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, used_at TEXT NOT NULL DEFAULT \'\')'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS grants (token TEXT PRIMARY KEY, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
@@ -822,10 +822,11 @@ async function grantAlive(env, token) {
 }
 
 // لينك استرجاع لصاحب الغرفة: يتولّد من غير أي سر قديم، ويتفتح على تليفونه.
-async function mintClaim(env, hours) {
+// لينك الاسترجاع قصير جدًا: ٣٠ دقيقة. أقل نافذة لو اتسرب في مكان ما.
+async function mintClaim(env, minutes) {
   const token = rnd(20);
-  const exp = Date.now() + (hours || 24) * 3600000;
-  await env.DB.prepare('INSERT INTO claims (token, created_at, expires_at, used) VALUES (?, ?, ?, 0)')
+  const exp = Date.now() + (minutes || 30) * 60000;
+  await env.DB.prepare('INSERT INTO claims (token, created_at, expires_at, used, used_at) VALUES (?, ?, ?, 0, \'\')')
     .bind(token, new Date().toISOString(), exp)
     .run();
   return { token, expires_at: exp, url: '/owner?t=' + token };
@@ -835,7 +836,7 @@ async function redeemClaim(env, token) {
   const t = String(token || '').trim();
   if (!t) return { error: 'اللينك مش صالح' };
   // حجز ذرّي: أول واحد بس اللي بيكسب، حتى لو اتنين ضغطوا في نفس اللحظة.
-  const grab = await env.DB.prepare('UPDATE claims SET used = 1 WHERE token = ? AND used = 0 AND expires_at > ?').bind(t, Date.now()).run();
+  const grab = await env.DB.prepare('UPDATE claims SET used = 1, used_at = ? WHERE token = ? AND used = 0 AND expires_at > ?').bind(new Date().toISOString(), t, Date.now()).run();
   if (!grab.meta.changes) return { error: 'اللينك مش صالح' };
   // جلسة قصيرة العمر: ١٢ ساعة، وتتجدد بلينك جديد.
   return await newSession(env, 'owner', 'owner', 12);
@@ -1068,7 +1069,7 @@ export default {
         const given = String(request.headers.get('x-admin-code') || '').trim();
         const expected = String(env.ADMIN_CODE || '').trim();
         if (!expected || given !== expected) return json({ error: 'admin' }, 403);
-        return json(await mintClaim(env, 24));
+        return json(await mintClaim(env, 30));
       }
       if (request.method === 'GET' && p === '/api/state') {
         const who = cleanName(url.searchParams.get('name'));

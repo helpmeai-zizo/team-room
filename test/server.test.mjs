@@ -493,6 +493,22 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('P17b', 'and with neither link nor code it cannot', 401, noSession.status);
 }
 
+// 27c — لينك الاسترجاع قصير، وبيتسجل استخدامه
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+  const l = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const mins = (l.json.expires_at - Date.now()) / 60000;
+  check('P18', 'a recovery link lives about half an hour, not a day', true, mins <= 31 && mins > 0);
+  await R.call('POST', '/api/owner/redeem', { t: l.json.token });
+  const row = R.db.q('SELECT used, used_at FROM claims WHERE token = ?', l.json.token)[0];
+  check('P18b', 'and its use is recorded', true, !!row && row.used === 1 && !!row.used_at);
+  const l2 = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  await R.db.prepare('UPDATE claims SET expires_at = ? WHERE token = ?').bind(Date.now() - 1000, l2.json.token).run();
+  const stale = await R.call('POST', '/api/owner/redeem', { t: l2.json.token });
+  check('P18c', 'an expired link is refused', 'اللينك مش صالح', (stale.json || {}).error);
+}
+
 // 26b — الوضع المقفول مقفول: الغرفة المفتوحة زي ما هي
 {
   const R = await makeRoom();
