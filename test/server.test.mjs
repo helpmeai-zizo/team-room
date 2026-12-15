@@ -1,6 +1,6 @@
 // Server-side checks. Every case here failed on main (see REPORT.md for the output).
 // Run: node --experimental-sqlite test/server.test.mjs
-import { installFetch, makeRoom, queueModel, reply, modelCalls } from './harness.mjs';
+import { installFetch, makeRoom, queueModel, reply, modelCalls, ADMIN_CODE } from './harness.mjs';
 import { systemPrompt, userPrompt, roundTurns } from '../src/bots.js';
 
 const uninstall = installFetch();
@@ -359,6 +359,62 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S25d', 'and is told the speaker is not Mazen', true, second.length >= 1 && second[0].includes('مش مازن'));
   check('S25e', 'and gets the correction rule', true, second.length >= 1 && second[0].includes('مش صح'));
   check('S25f', 'and the question is flagged for it', true, second.length >= 1 && second[0].includes('سؤال'));
+}
+
+// 26 — الوضع المقفول: مفيش قراءة ولا تشغيل من غير جلسة
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
+  const closed = await R.call('GET', '/api/state');
+  check('P1', 'a locked room refuses to be read without a session', 403, closed.status);
+  check('P1b', 'and says it is private', 'private', (closed.json || {}).error);
+
+  const link = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  check('P2', 'the owner can be sent a recovery link without knowing any secret', true, !!(link.json && link.json.token));
+  const bad = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': 'nope' });
+  check('P2b', 'and nobody else can mint one', 403, bad.status);
+
+  const own = await R.call('POST', '/api/owner/redeem', { t: link.json.token });
+  check('P3', 'redeeming the link makes an owner session', 'owner', (own.json || {}).role);
+  const again = await R.call('POST', '/api/owner/redeem', { t: link.json.token });
+  check('P3b', 'and the link only works once', 'اللينك مش صالح', (again.json || {}).error);
+
+  const st = await R.call('GET', '/api/state', undefined, { 'x-session': own.json.session });
+  check('P4', 'the owner reads the room', 200, st.status);
+  const lane = await R.call('POST', '/api/lane', { lane: 'الإضاءة', stopped: true }, { 'x-session': own.json.session });
+  check('P4b', 'and operates it', 200, lane.status);
+
+  const readGrant = await R.call('POST', '/api/grant', { scope: 'read', hours: 4 }, { 'x-session': own.json.session });
+  const g1 = await R.call('POST', '/api/join/grant', { g: readGrant.json.token });
+  const readState = await R.call('GET', '/api/state', undefined, { 'x-session': g1.json.session });
+  check('P5', 'an invited reader can read', 200, readState.status);
+  const readSay = await R.call('POST', '/api/say', { name: 'ضيف', body: 'أهلاً' }, { 'x-session': g1.json.session });
+  check('P5b', 'but cannot post', 403, readSay.status);
+  const readLane = await R.call('POST', '/api/lane', { lane: 'الإضاءة', stopped: false }, { 'x-session': g1.json.session });
+  check('P5c', 'and cannot operate anything', 403, readLane.status);
+
+  const postGrant = await R.call('POST', '/api/grant', { scope: 'post', hours: 4 }, { 'x-session': own.json.session });
+  const g2 = await R.call('POST', '/api/join/grant', { g: postGrant.json.token });
+  const g2say = await R.call('POST', '/api/say', { name: 'ضيف', body: 'أهلاً', client: 'g2' }, { 'x-session': g2.json.session });
+  check('P6', 'an invited writer can post', 200, g2say.status);
+  const g2lane = await R.call('POST', '/api/lane', { lane: 'الإضاءة', stopped: true }, { 'x-session': g2.json.session });
+  check('P6b', 'but cannot operate the room', 403, g2lane.status);
+
+  await R.call('POST', '/api/grant/revoke', { token: postGrant.json.token }, { 'x-session': own.json.session });
+  const revoked = await R.call('POST', '/api/join/grant', { g: postGrant.json.token });
+  check('P7', 'a revoked invite stops working', 'الدعوة مش صالحة', (revoked.json || {}).error);
+
+  const link2 = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const own2 = await R.call('POST', '/api/owner/redeem', { t: link2.json.token });
+  const st2 = await R.call('GET', '/api/state', undefined, { 'x-session': own2.json.session });
+  check('P8', 'losing the browser is recoverable with a fresh link', 200, st2.status);
+}
+
+// 26b — الوضع المقفول مقفول: الغرفة المفتوحة زي ما هي
+{
+  const R = await makeRoom();
+  const open = await R.call('GET', '/api/state');
+  check('P9', 'with private mode off the room still opens with the code', 200, open.status);
 }
 
 // 12 — a cold start does not rewrite the room

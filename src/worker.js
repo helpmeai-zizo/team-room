@@ -30,6 +30,9 @@ async function ensureSchema(env) {
     ),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS names (name TEXT PRIMARY KEY, client TEXT NOT NULL, created_at TEXT NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, role TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS claims (token TEXT PRIMARY KEY, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS grants (token TEXT PRIMARY KEY, scope TEXT NOT NULL, created_at TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS rate (client TEXT NOT NULL, ts INTEGER NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
@@ -769,6 +772,69 @@ async function dismissSuggestion(env, request) {
   return { ok: true, id };
 }
 
+// ---- خصوصية الغرفة: مقفولة على صاحبها إلا لو هو فتحها لحد ----
+// private_mode = '1' => محدش يقرأ ولا يعمل حاجة غير بجلسة. الافتراضي مقفول (سلوك النهاردة).
+
+async function privateMode(env) {
+  return String((await getSetting(env, 'private_mode')) || '0') === '1';
+}
+
+function rnd(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sessionFor(env, request) {
+  const sid = String(request.headers.get('x-session') || '').trim();
+  if (!sid) return null;
+  const row = await env.DB.prepare('SELECT id, role, scope, expires_at FROM sessions WHERE id = ?').bind(sid).first();
+  if (!row) return null;
+  if (row.expires_at && Date.now() > row.expires_at) return null;
+  return row;
+}
+
+async function newSession(env, role, scope, hours) {
+  const id = rnd(24);
+  const exp = hours ? Date.now() + hours * 3600000 : 0;
+  await env.DB.prepare('INSERT INTO sessions (id, role, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, role, scope, new Date().toISOString(), exp)
+    .run();
+  return { session: id, role, scope, expires_at: exp };
+}
+
+// لينك استرجاع لصاحب الغرفة: يتولّد من غير أي سر قديم، ويتفتح على تليفونه.
+async function mintClaim(env, hours) {
+  const token = rnd(20);
+  const exp = Date.now() + (hours || 24) * 3600000;
+  await env.DB.prepare('INSERT INTO claims (token, created_at, expires_at, used) VALUES (?, ?, ?, 0)')
+    .bind(token, new Date().toISOString(), exp)
+    .run();
+  return { token, expires_at: exp, url: '/owner?t=' + token };
+}
+
+async function redeemClaim(env, token) {
+  const row = await env.DB.prepare('SELECT token, expires_at, used FROM claims WHERE token = ?').bind(String(token || '')).first();
+  if (!row || row.used || Date.now() > row.expires_at) return { error: 'اللينك مش صالح' };
+  await env.DB.prepare('UPDATE claims SET used = 1 WHERE token = ? AND used = 0').bind(row.token).run();
+  return await newSession(env, 'owner', 'owner', 24 * 365);
+}
+
+async function mintGrant(env, scope, hours) {
+  const token = rnd(20);
+  const exp = Date.now() + (hours || 24) * 3600000;
+  await env.DB.prepare('INSERT INTO grants (token, scope, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)')
+    .bind(token, scope, new Date().toISOString(), exp)
+    .run();
+  return { token, scope, expires_at: exp, url: '/j?g=' + token };
+}
+
+async function redeemGrant(env, token) {
+  const row = await env.DB.prepare('SELECT token, scope, expires_at, revoked FROM grants WHERE token = ?').bind(String(token || '')).first();
+  if (!row || row.revoked || Date.now() > row.expires_at) return { error: 'الدعوة مش صالحة' };
+  return await newSession(env, 'guest', row.scope, 24 * 7);
+}
+
 const MAX_BOTS = 4;
 
 async function postBot(env, request) {
@@ -931,6 +997,39 @@ export default {
       const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
+      }
+      // وضع الغرفة المقفولة: مفيش قراءة ولا تشغيل من غير جلسة.
+      if (await privateMode(env)) {
+        const isClaimLink = request.method === 'POST' && p === '/api/owner/claim-link';
+        if (!isClaimLink) {
+          if (request.method === 'POST' && p === '/api/owner/redeem') {
+            return json(await redeemClaim(env, (await request.json().catch(() => ({}))).t));
+          }
+          if (request.method === 'POST' && p === '/api/join/grant') {
+            return json(await redeemGrant(env, (await request.json().catch(() => ({}))).g));
+          }
+          const sess = await sessionFor(env, request);
+          if (!sess) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
+          const ownerOnly = ['/api/lane', '/api/assign', '/api/task', '/api/task/status', '/api/topic', '/api/pause', '/api/bots', '/api/providers', '/api/reseed', '/api/_clear', '/api/suggestion', '/api/grant', '/api/grant/revoke'];
+          if (ownerOnly.includes(p) && sess.role !== 'owner') return json({ error: 'forbidden', message: 'ده لصاحب الغرفة' }, 403);
+          if (p === '/api/say' && sess.scope === 'read') return json({ error: 'readonly', message: 'دخولك للقراءة بس' }, 403);
+          if (request.method === 'POST' && p === '/api/grant') {
+            const b = await request.json().catch(() => ({}));
+            return json(await mintGrant(env, b.scope === 'post' ? 'post' : 'read', Math.min(Number(b.hours) || 24, 24 * 30)));
+          }
+          if (request.method === 'POST' && p === '/api/grant/revoke') {
+            const b = await request.json().catch(() => ({}));
+            await env.DB.prepare('UPDATE grants SET revoked = 1 WHERE token = ?').bind(String(b.token || '')).run();
+            return json({ ok: true });
+          }
+        }
+      }
+      // لينك استرجاع الملكية بيتولّد بكود الإدارة (اللي مع صاحب الغرفة/الوكيل بتاعه).
+      if (request.method === 'POST' && p === '/api/owner/claim-link') {
+        const given = String(request.headers.get('x-admin-code') || '').trim();
+        const expected = String(env.ADMIN_CODE || '').trim();
+        if (!expected || given !== expected) return json({ error: 'admin' }, 403);
+        return json(await mintClaim(env, 24));
       }
       if (request.method === 'GET' && p === '/api/state') {
         const who = cleanName(url.searchParams.get('name'));
