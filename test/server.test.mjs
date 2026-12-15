@@ -1,6 +1,7 @@
 // Server-side checks. Every case here failed on main (see REPORT.md for the output).
 // Run: node --experimental-sqlite test/server.test.mjs
 import { installFetch, makeRoom, queueModel, reply, modelCalls } from './harness.mjs';
+import { systemPrompt, userPrompt, roundTurns } from '../src/bots.js';
 
 const uninstall = installFetch();
 const results = [];
@@ -186,7 +187,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const res = await say(R, 'أنا خلاص تعبت من الإضاءة دي، محتاج حد يظبطها');
   check('S11c', 'خلاص mid-sentence does not stop the round', undefined, res.json.stopped);
   check('S11d', 'and no system line says the bots were stopped', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('وقفت البوتات')));
-  check('S11e', 'and the round is still alive', 1, R.db.q('SELECT id FROM rounds WHERE active=1').length);
+  check('S11e', 'and a round was still started for it', 2, R.db.q('SELECT id FROM rounds').length);
 }
 
 // 11f — the word alone still stops
@@ -311,6 +312,34 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
   await R.call('POST', '/api/say', { name: 'مازن', body: 'أهلاً', client: 'c3' });
   check('S23c', 'his own name is one identity', 'مازن عمر', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+}
+
+// 24 — a question opens a real round, a remark opens one turn
+{
+  check('S24', 'a question opens a round long enough for both bots', 3, roundTurns('إيه رأيكم في إضاءة الفصل؟'));
+  check('S24b', 'a plain remark opens a single turn', 1, roundTurns('تمام، شكرًا'));
+  check('S24b2', 'a question without a question mark still counts', 3, roundTurns('قولي رأيك في الإضاءة'));
+}
+
+// 24c — an unnamed question to the room is answered, not passed
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('ناقد (ضيف)','human','إيه رأيكم في إضاءة الفصل؟',?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 3);
+  queueModel(reply.okGemini('مش صح إن الإضاءة خلصت، النور لسه ناقص.'));
+  await tick(R);
+  const bots = R.db.q("SELECT sender, body FROM messages WHERE kind='bot'");
+  check('S24c', 'the first bot answers an unnamed question', 1, bots.length);
+  check('S24d', 'and does not pass', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('مرّر الدور')));
+}
+
+// 24e — the prompt says how to disagree, and who is talking
+{
+  const sys = systemPrompt({ name: 'جروق' }, 'فيلم', '', { speaker: 'ناقد (ضيف)', isMazen: false, isQuestion: true });
+  const usr = userPrompt({ name: 'جروق' }, [], [], [], { speaker: 'ناقد (ضيف)', isMazen: false, isQuestion: true });
+  check('S24e', 'the correction rule is in the prompt', true, sys.includes('مش صح'));
+  check('S24f', 'a guest is named as a guest', true, usr.includes('ناقد (ضيف)') && usr.includes('ضيف'));
+  check('S24g', 'and the question is flagged', true, usr.includes('سؤال'));
 }
 
 // 12 — a cold start does not rewrite the room

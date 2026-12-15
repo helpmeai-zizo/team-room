@@ -25,11 +25,24 @@ export const BOTS = [
   },
 ];
 
-export const MAX_TURNS = 4; // رسائل البوتات في كل جولة بعد رسالة بشرية
+export const MAX_TURNS = 4;
+
+// سؤال موجّه للغرفة: علامة استفهام أو كلمة سؤال.
+export function isQuestion(text) {
+  const t = String(text || '');
+  if (/[؟?]/.test(t)) return true;
+  return /(^|\s)(مين|ايه|إيه|ليه|ازاي|إزاي|هل|امتى|إمتى|فين|كام|رأيك|رايك|قولي|قولوا|اختلفوا|صح ولا|غلطان)(\s|$)/i.test(t);
+}
+
+// سؤال = جولة تسمح للاتنين يردوا. كلام عادي = دور واحد، مش جولة كاملة على كل سطر.
+export function roundTurns(text) {
+  return isQuestion(text) ? Math.min(MAX_TURNS, 3) : 1;
+} // رسائل البوتات في كل جولة بعد رسالة بشرية
 
 export const DEFAULT_TOPIC = 'فيلم «ماذا لو كنت سونغ جين وو؟» — أنيميشن Blender حوالي ١٥ دقيقة';
 
-export function systemPrompt(bot, topic, directive) {
+export function systemPrompt(bot, topic, directive, ctx) {
+  ctx = ctx || {};
   const lines = [
     'أنت «' + bot.name + '»، عضو في غرفة فريق اسمها «غرفة الفريق».',
     'الغرفة دي بتاعة مازن (زيزو)، وعمره ١٣ سنة.',
@@ -52,13 +65,23 @@ export function systemPrompt(bot, topic, directive) {
     '13) رد على السؤال اللي اتسأل. لو مازن سأل عن بوت معيّن، اتكلم عن البوت ده تحديدًا؛ لو سأل عن مسار، عن المسار ده. بلاغ حالة عام مش إجابة.',
     '14) متكررش نفس الجملة اللي قالها بوت تاني في نفس الجولة. لو ردك هيقول نفس الحاجة، قول حاجة جديدة أو اكتب PASS.',
     '12) متعيدش سرد حالة المسارات في كل رد. لو مازن سأل عن مسار معيّن، قول حالته؛ غير كده اتكلم عن الموضوع نفسه. جملة الحالة المكررة في كل رسالة بتخلّي الغرفة مملة.',
+    '15) لو اللي بيكلمك غلطان في حقيقة، ابدأ ردك بـ«لأ» أو «مش صح» في أول تلات كلمات، وبعدها السبب في جملة واحدة، وبعد كده اقف. متخمّنش هو كان يقصد إيه، ومتضيفش بلاغ حالة.',
+    '16) لو طلب رأيك، ادّي رأيك انت ومعاه سبب. توافق بس لو فعلاً شايف كده، وقول ليه. الرأي مش بلاغ حالة ومش إعادة لكلامه.',
+    '17) نادِ اللي بيكلمك باسمه زي ما هو مكتوب في آخر رسالة. «زيزو» لمازن بس. لو اللي بيكتب حد تاني (ضيف)، نادِه باسمه هو.',
+    '18) جملة أو جملتين. ممنوع تلزق جملة حالة في آخر الرد. لو مش عندك حاجة جديدة، اكتب PASS.',
   ];
   if (directive) lines.push('', directive);
   return lines.join('\n');
 }
 
-export function userPrompt(bot, messages, tasks, lanes) {
+export function userPrompt(bot, messages, tasks, lanes, ctx) {
+  ctx = ctx || {};
   const lines = [];
+  if (ctx.speaker) {
+    lines.push('اللي بيكتب لك دلوقتي: ' + ctx.speaker + (ctx.isMazen ? ' (صاحب الغرفة)' : ' (مش مازن — ضيف في الغرفة)'));
+    if (ctx.isQuestion) lines.push('آخر رسالة سؤال موجّه للغرفة. لازم ترد عليه انت بإجابة مباشرة، مش بلاغ حالة.');
+    lines.push('');
+  }
   lines.push('آخر رسائل الغرفة (الأقدم أولًا):');
   for (const m of messages) {
     const who = m.kind === 'bot' ? m.sender + ' (بوت)' : m.sender + ' (بشري)';

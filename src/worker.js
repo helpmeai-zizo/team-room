@@ -2,7 +2,7 @@
 // الفكرة: غرفة واحدة، يدخلها أي حد باسمه، وفيها بوتان (جيميناي وجروق) بيتكلموا مع بعض
 // ويقسّموا المهام على لوحة مشتركة. مفاتيح الموديلات تبقى على السيرفر فقط.
 import { ROOM_HTML, ADMIN_HTML } from './page.js';
-import { BOTS, MAX_TURNS, DEFAULT_TOPIC, systemPrompt, userPrompt, askModel, parseActions } from './bots.js';
+import { BOTS, MAX_TURNS, DEFAULT_TOPIC, systemPrompt, userPrompt, askModel, parseActions, isQuestion, roundTurns } from './bots.js';
 
 const json = (obj, status = 200, extra = {}) =>
   new Response(JSON.stringify(obj), {
@@ -362,8 +362,9 @@ async function say(env, request) {
   // جولة جديدة: البوتات ترد بعد كل رسالة بشرية. اللي اتسمى بالاسم بيرد الأول.
   await setSetting(env, 'next_bot', await namedBot(env, text));
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
+  const turns = roundTurns(text);
   await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
-    .bind(MAX_TURNS, new Date().toISOString())
+    .bind(turns, new Date().toISOString())
     .run();
   return out;
 }
@@ -554,17 +555,22 @@ async function stepRound(env) {
     }
   }
   // مازن نادى عليه بالاسم، أو سكت كتير ورا بعض: لازم يتكلم. السكوت مش رد آمن.
-  const mustSpeak = mentioned || streak >= 2;
+  const speaker = lastHuman ? String(lastHuman.sender || '') : '';
+  const isMazen = /^مازن|^mazen/i.test(speaker);
+  const question = lastHuman ? isQuestion(lastHuman.body) : false;
+  // سؤال موجّه للغرفة: أول بوت في الجولة لازم يرد عليه، من غير ما حد يسميه.
+  const mustSpeak = mentioned || streak >= 2 || (question && claim.turn_no === 1);
   let directive = '';
   if (mentioned) directive = 'مازن ناداك بالاسم في آخر رسالة. لازم ترد عليه دلوقتي بجملة مفيدة. ممنوع تكتب PASS.';
   else if (streak >= 2) directive = 'أنت ساكت من ' + streak + ' أدوار ورا بعض. لازم تتكلم دلوقتي عن: ' + topic + '. جملة أو جملتين. ممنوع تكتب PASS.';
+  else if (question && claim.turn_no === 1) directive = 'آخر رسالة سؤال موجّه للغرفة. رد عليه انت دلوقتي بإجابة مباشرة في جملة أو جملتين. ممنوع PASS وممنوع بلاغ حالة.';
 
   let reply = '';
   let parsed = { body: '', tasks: [], dones: [] };
   const ATTEMPTS = 2;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
   try {
-    reply = await askWithRetry(provider, bot, systemPrompt(bot, topic, directive), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results), keys[provider.slug]);
+    reply = await askWithRetry(provider, bot, systemPrompt(bot, topic, directive, { speaker, isMazen, isQuestion: question }), userPrompt(bot, msgs.results.reverse(), tasks.results, laneRows.results, { speaker, isMazen, isQuestion: question }), keys[provider.slug]);
   } catch (e) {
     const status = Number((e && e.status) || 0);
     const transient = !status || status === 408 || status === 429 || status >= 500;

@@ -41,6 +41,8 @@ export function installFetch() {
 
 let roomSeq = 0;
 export async function makeRoom() {
+  // كل غرفة بتبدأ بقائمة نماذج فاضية: جولات خلفية من اختبار قديم ما تسرقش ردود الاختبار الجديد.
+  modelScript.length = 0;
   // fresh module instance per room: the worker caches ensureSchema in module scope
   const { default: worker } = await import('../src/worker.js?v=' + (++roomSeq));
   const db = new D1();
