@@ -778,11 +778,16 @@ async function dismissSuggestion(env, request) {
 // مقفول إلا لو الإعداد بيقول مفتوح صراحة. أي قيمة مش مفهومة = مقفول.
 async function privateState(env) {
   const raw = await getSetting(env, 'private_mode');
-  if (raw === null || raw === undefined) return { on: false, configured: false, invalid: false, raw: '' };
+  const activated = String((await getSetting(env, 'private_activated')) || '') === '1';
+  if (raw === null || raw === undefined) {
+    // بعد التفعيل مرة واحدة، غياب الإعداد = مقفول. قبل التفعيل = مفتوح زي النهاردة.
+    return { on: activated, configured: false, invalid: false, raw: '', activated };
+  }
   const v = String(raw).trim().toLowerCase();
-  if (['1', 'on', 'true', 'private', 'closed'].includes(v)) return { on: true, configured: true, invalid: false, raw: String(raw) };
-  if (['0', 'off', 'false', 'open'].includes(v)) return { on: false, configured: true, invalid: false, raw: String(raw) };
-  return { on: true, configured: true, invalid: true, raw: String(raw) };
+  if (['1', 'on', 'true', 'private', 'closed'].includes(v)) return { on: true, configured: true, invalid: false, raw: String(raw), activated };
+  // الفتح بعد التفعيل قرار صريح من صاحب الغرفة، وبيتسجل.
+  if (['0', 'off', 'false', 'open'].includes(v)) return { on: false, configured: true, invalid: false, raw: String(raw), activated };
+  return { on: true, configured: true, invalid: true, raw: String(raw), activated };
 }
 
 async function privateMode(env) {
@@ -1019,9 +1024,11 @@ export default {
       }
       const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
       if (guarded.includes(p) && !codeOk(env, request)) {
-        // في الوضع المقفول الجلسة بتغني عن كود الغرفة: جهاز جديد بيفتح باللينك بس.
-        const sessOnly = (await privateMode(env)) ? await sessionFor(env, request) : null;
-        if (!sessOnly) return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
+        // في الوضع المقفول الجلسة بتغني عن كود الغرفة. ومفيش جلسة = 403 مقفول،
+        // مش 401 كود، عشان الشاشة تقول السبب الصح.
+        const priv = await privateMode(env);
+        if (!priv) return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
+        if (!(await sessionFor(env, request))) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
       }
       // وضع الغرفة المقفولة: مفيش قراءة ولا تشغيل من غير جلسة.
       if (await privateMode(env)) {
@@ -1037,7 +1044,10 @@ export default {
           if (!sess) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
           const ownerOnly = ['/api/lane', '/api/assign', '/api/task', '/api/task/status', '/api/topic', '/api/pause', '/api/bots', '/api/providers', '/api/reseed', '/api/_clear', '/api/suggestion', '/api/grant', '/api/grant/revoke'];
           if (ownerOnly.includes(p) && sess.role !== 'owner') return json({ error: 'forbidden', message: 'ده لصاحب الغرفة' }, 403);
-          if (p === '/api/say' && sess.scope === 'read') return json({ error: 'readonly', message: 'دخولك للقراءة بس' }, 403);
+          // القراءة بس مالهاش أي كتابة: لا رسالة، لا دور بوت، لا حضور.
+          if (['/api/say', '/api/tick', '/api/join'].includes(p) && sess.scope === 'read') {
+            return json({ error: 'readonly', message: 'دخولك للقراءة بس' }, 403);
+          }
           if (request.method === 'POST' && p === '/api/grant') {
             const b = await request.json().catch(() => ({}));
             return json(await mintGrant(env, b.scope === 'post' ? 'post' : 'read', Math.min(Number(b.hours) || 24, 24 * 30)));
@@ -1051,7 +1061,15 @@ export default {
       }
       if (request.method === 'GET' && p === '/api/privacy') {
         const st = await privateState(env);
-        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid });
+        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid, activated: !!st.activated });
+      }
+      // التفعيل نفسه: بكود الإدارة، وبيتسجل مرة واحدة للأبد.
+      if (request.method === 'POST' && p === '/api/privacy/activate') {
+        const given = String(request.headers.get('x-admin-code') || '').trim();
+        const expected = String(env.ADMIN_CODE || '').trim();
+        if (!expected || given !== expected) return json({ error: 'admin' }, 403);
+        await setSetting(env, 'private_activated', '1');
+        return json({ ok: true, activated: true });
       }
       if (request.method === 'POST' && p === '/api/session/revoke') {
         const sess = await sessionFor(env, request);

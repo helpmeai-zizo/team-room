@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "node scripts/predeploy.mjs && npx wrangler deploy",
-    "test": "node --experimental-sqlite test/server.test.mjs && node test/client.test.mjs",
+    "test": "node test/server.test.mjs && node test/client.test.mjs && node test/owner-flow.test.mjs",
     "predeploy": "node scripts/predeploy.mjs"
   },
   "devDependencies": {

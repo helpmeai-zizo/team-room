@@ -996,16 +996,18 @@ export const ROOM_HTML = `<!doctype html>
   }
 
   // لينك دخول أو استرجاع ملكية في الـ fragment: بنستبدله بجلسة، وبعدين بنمسحه من العنوان.
+  function showRoom(){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); document.body.classList.remove('booting'); }
   if(takeToken()){
     document.body.classList.remove('booting');
     redeem().then(function(ok){
       if(!ok) return;
-      if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
+      showRoom();
       load(); POLL=setInterval(load, 2500);
     });
     return;
   }
-  if(st.name && st.code){ $('join').classList.add('hidden'); $('app').classList.remove('hidden'); }
+  // جلسة سارية = الغرفة، حتى من غير كود ولا اسم (جهاز جديد فتح لينك).
+  if(localStorage.getItem('room_session') || (st.name && st.code)){ showRoom(); }
   load(); POLL=setInterval(load, 2500);
   document.addEventListener('visibilitychange', function(){
     if(document.hidden){ if(POLL){ clearInterval(POLL); POLL=null; } }

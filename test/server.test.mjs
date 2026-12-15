@@ -490,7 +490,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const noCode = await R.call('GET', '/api/state', undefined, { 'x-room-code': '', 'x-session': o.json.session });
   check('P17', 'a fresh device with only the link can read the room', 200, noCode.status);
   const noSession = await R.call('GET', '/api/state', undefined, { 'x-room-code': '' });
-  check('P17b', 'and with neither link nor code it cannot', 401, noSession.status);
+  check('P17b', 'and with neither link nor code it is refused as locked', 403, noSession.status);
 }
 
 // 27c — لينك الاسترجاع قصير، وبيتسجل استخدامه
