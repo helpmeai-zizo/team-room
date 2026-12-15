@@ -1,5 +1,5 @@
-// نهاية لنهاية: لينك الاسترجاع الحقيقي اللي السيرفر بيولّده، في متصفح جديد،
-// على الووركر الحقيقي. مش fetch مزوّق: كل نداء بيروح للووركر فعلًا.
+// نهاية لنهاية على الووركر الحقيقي: اللينك اللي السيرفر رجّعه بنفسه، في متصفح جديد،
+// قبل التفعيل وبعده، ومع دعوة قراءة، ومع استرجاع بعد انتهاء الجلسة.
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { ROOM_HTML } from '../src/page.js';
 import { installFetch, makeRoom, ADMIN_CODE } from './harness.mjs';
@@ -13,22 +13,22 @@ const rec = (id, what, expected, actual) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${id}  ${what}`);
   if (!ok) console.log(`        expected ${JSON.stringify(expected)} · got ${JSON.stringify(actual)}`);
 };
-const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const flush = async (n = 14) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-function browser(R, { hash = '', stored = {} } = {}) {
+function browser(R, url, stored = {}) {
   const seen = [];
   const vc = new VirtualConsole();
-  vc.on('jsdomError', (e) => seen.push({ jsdomError: String(e && e.message) }));
+  vc.on('jsdomError', () => {});
   const dom = new JSDOM(ROOM_HTML, {
     virtualConsole: vc,
-    url: 'https://room.test/owner' + hash,
+    url: new URL(url, 'https://room.test').toString(),
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     beforeParse(w) {
       Object.entries(stored).forEach(([k, v]) => w.localStorage.setItem(k, v));
-      w.fetch = (url, init) => {
-        const abs = new URL(String(url), 'https://room.test');
-        seen.push({ url: abs.toString(), hash: abs.hash });
+      w.fetch = (u, init) => {
+        const abs = new URL(String(u), 'https://room.test');
+        seen.push(abs.toString());
         return R.worker.fetch(new Request(abs.toString(), init), R.env, R.ctx);
       };
       w.setInterval = () => 0;
@@ -37,50 +37,72 @@ function browser(R, { hash = '', stored = {} } = {}) {
       w.alert = () => {};
     },
   });
-  return { dom, w: dom.window, seen };
+  const visible = () => !dom.window.document.getElementById('app').classList.contains('hidden');
+  return { dom, w: dom.window, seen, visible };
 }
 
 const R = await makeRoom();
-await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
-await R.db.prepare("INSERT INTO settings (key, value) VALUES ('private_activated','1')").run();
 await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('مازن عمر','human','يلا نشتغل',?)").bind(new Date().toISOString()).run();
 
+// ١) قبل التفعيل: الغرفة مفتوحة، وصاحب الغرفة بيثبت نفسه باللينك اللي السيرفر رجّعه.
+const open = await R.call('GET', '/api/privacy');
+rec('E0', 'the room starts open and unactivated', ['open', false], [(open.json || {}).mode, (open.json || {}).activated]);
+
 const link = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
-rec('E1', 'the server mints a recovery link', true, typeof link.json.token === 'string' && link.json.token.length > 10);
+rec('E1', 'the minted URL carries the token in the fragment only', true,
+  typeof link.json.url === 'string' && link.json.url.includes('#t=') && !link.json.url.includes('?'));
 
-// متصفح جديد تمامًا: مفيش كود غرفة ولا اسم ولا جلسة، واللينك في الـ fragment بس.
-const b1 = browser(R, { hash: '#t=' + link.json.token });
+const owner = browser(R, link.json.url);
+await flush(40);
+rec('E2', 'the exact server URL opens the room in a fresh browser', true, owner.visible() && owner.w.document.querySelectorAll('.msg').length > 0);
+rec('E3', 'and no request ever carried the token', [], owner.seen.filter((u) => u.includes(link.json.token)));
+rec('E4', 'the fragment is gone from the address bar', '', owner.w.location.hash);
+const ownerSession = owner.w.localStorage.getItem('room_session');
+rec('E5', 'the owner keeps a session', true, !!ownerSession);
+
+// ٢) التفعيل: بيتأكد إنه وقع فعلًا، والجلسة اللي معاه بتفضل شغالة.
+const act = await R.call('POST', '/api/privacy/activate', {}, { 'x-admin-code': ADMIN_CODE });
+rec('E6', 'activation reports the effective mode, not just ok', 'private', (act.json || {}).mode);
+const after = await R.call('GET', '/api/privacy');
+rec('E7', 'and the room really is private afterwards', ['private', true], [(after.json || {}).mode, (after.json || {}).activated]);
+
+const sameBrowser = browser(R, '/', { room_session: ownerSession });
 await flush();
-const appVisible = !b1.w.document.getElementById('app').classList.contains('hidden');
-const msgs = b1.w.document.querySelectorAll('.msg').length;
-rec('E2', 'a fresh browser with only the link gets into the room', true, appVisible && msgs > 0);
-rec('E3', 'the credential never travels in a request URL', [], b1.seen.filter((s) => /[?&]t=/.test(s.url)));
-rec('E4', 'and it is erased from the address bar after use', '', b1.w.location.hash);
-rec('E5', 'a session is kept for that browser', true, !!b1.w.localStorage.getItem('room_session'));
+rec('E8', 'the owner session survives enforcement', true, sameBrowser.visible());
 
-// نفس المتصفح بعد ما الجلسة تنتهي: الغرفة مقفولة، واللينك الجديد بيرجّعه.
-const sess = b1.w.localStorage.getItem('room_session');
-await R.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(Date.now() - 1000, sess).run();
-const b2 = browser(R, { stored: { room_session: sess } });
+// ٣) متصفح جديد بعد التفعيل: مقفول.
+const stranger = browser(R, '/');
 await flush();
-const gated = b2.w.document.getElementById('gateMsg').textContent || '';
-const hidden = b2.w.document.getElementById('app').classList.contains('hidden');
-rec('E6', 'an expired session shows the locked screen, not the room', true, hidden && gated.includes('مقفولة'));
+const gated = stranger.w.document.getElementById('gateMsg').textContent || '';
+rec('E9', 'a fresh browser after enforcement is locked out', true, !stranger.visible() && gated.includes('مقفولة'));
 
+// ٤) دعوة قراءة باللينك اللي السيرفر رجّعه: بتقرأ وما بتكتبش.
+const grant = await R.call('POST', '/api/grant', { scope: 'read', hours: 2 }, { 'x-session': ownerSession });
+rec('E10', 'the invite URL also carries its token in the fragment', true,
+  typeof grant.json.url === 'string' && grant.json.url.includes('#g=') && !grant.json.url.includes('?'));
+const guest = browser(R, grant.json.url);
+await flush();
+rec('E11', 'the invite URL opens the room for reading', true, guest.visible());
+const guestSay = await R.call('POST', '/api/say', { name: 'ضيف', body: 'أهلاً', client: 'g' },
+  { 'x-session': guest.w.localStorage.getItem('room_session') });
+rec('E12', 'and the invite cannot post', 403, guestSay.status);
+
+// ٥) الجلسة تنتهي: مقفول، ولينك جديد بيرجّعه.
+await R.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(Date.now() - 1000, ownerSession).run();
+const expired = browser(R, '/', { room_session: ownerSession });
+await flush();
+rec('E13', 'an expired owner session is locked out', true, !expired.visible());
 const link2 = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
-const b3 = browser(R, { hash: '#t=' + link2.json.token, stored: { room_session: sess } });
+const recovered = browser(R, link2.json.url);
 await flush();
-const back = !b3.w.document.getElementById('app').classList.contains('hidden');
-rec('E7', 'a fresh link recovers the owner after expiry', true, back);
-rec('E8', 'and the expired session alone was never enough', true, !appVisible === false);
+rec('E14', 'a fresh link brings the owner back', true, recovered.visible());
 
-// جهاز تالت من غير لينك ولا جلسة: ممنوع.
-const b4 = browser(R, {});
-await flush();
-rec('E9', 'a browser with neither link nor session sees only the locked screen', true,
-  b4.w.document.getElementById('app').classList.contains('hidden'));
+// ٦) إعداد مفقود بعد التفعيل ما بيفتحش الغرفة.
+await R.db.prepare("DELETE FROM settings WHERE key = 'private_mode'").run();
+const missing = await R.call('GET', '/api/privacy');
+rec('E15', 'a missing setting after activation stays closed', 'private', (missing.json || {}).mode);
 
-b1.dom.window.close(); b2.dom.window.close(); b3.dom.window.close(); b4.dom.window.close();
+[owner, sameBrowser, stranger, guest, expired, recovered].forEach((b) => b.dom.window.close());
 const failed = out.filter((o) => !o.ok).length;
 console.log(`\n${out.length - failed}/${out.length} passed`);
 if (failed) process.exitCode = 1;

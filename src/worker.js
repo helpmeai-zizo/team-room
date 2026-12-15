@@ -807,6 +807,12 @@ async function sessionFor(env, request) {
   if (!row) return null;
   if (row.expires_at && Date.now() > row.expires_at) return null;
   if (row.role !== 'owner' && !(await grantAlive(env, row.grant))) return null;
+  // تجديد انزلاقي لصاحب الغرفة: لو فاضل أقل من نص المدة، بنمدها.
+  if (row.role === 'owner' && row.expires_at && row.expires_at - Date.now() < 15 * 86400000) {
+    const exp = Date.now() + 30 * 86400000;
+    await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(exp, row.id).run();
+    row.expires_at = exp;
+  }
   return row;
 }
 
@@ -834,7 +840,7 @@ async function mintClaim(env, minutes) {
   await env.DB.prepare('INSERT INTO claims (token, created_at, expires_at, used, used_at) VALUES (?, ?, ?, 0, \'\')')
     .bind(token, new Date().toISOString(), exp)
     .run();
-  return { token, expires_at: exp, url: '/owner?t=' + token };
+  return { token, expires_at: exp, url: '/owner#t=' + token };
 }
 
 async function redeemClaim(env, token) {
@@ -843,8 +849,8 @@ async function redeemClaim(env, token) {
   // حجز ذرّي: أول واحد بس اللي بيكسب، حتى لو اتنين ضغطوا في نفس اللحظة.
   const grab = await env.DB.prepare('UPDATE claims SET used = 1, used_at = ? WHERE token = ? AND used = 0 AND expires_at > ?').bind(new Date().toISOString(), t, Date.now()).run();
   if (!grab.meta.changes) return { error: 'اللينك مش صالح' };
-  // جلسة قصيرة العمر: ١٢ ساعة، وتتجدد بلينك جديد.
-  return await newSession(env, 'owner', 'owner', 12);
+  // جلسة صاحب الغرفة: ٣٠ يوم، وبتتجدد مع الاستخدام. مش محتاج لينك كل شوية.
+  return await newSession(env, 'owner', 'owner', 24 * 30);
 }
 
 async function mintGrant(env, scope, hours) {
@@ -853,7 +859,7 @@ async function mintGrant(env, scope, hours) {
   await env.DB.prepare('INSERT INTO grants (token, scope, created_at, expires_at, revoked) VALUES (?, ?, ?, ?, 0)')
     .bind(token, scope, new Date().toISOString(), exp)
     .run();
-  return { token, scope, expires_at: exp, url: '/j?g=' + token };
+  return { token, scope, expires_at: exp, url: '/j#g=' + token };
 }
 
 async function redeemGrant(env, token) {
@@ -1024,22 +1030,25 @@ export default {
       }
       const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
       if (guarded.includes(p) && !codeOk(env, request)) {
-        // في الوضع المقفول الجلسة بتغني عن كود الغرفة. ومفيش جلسة = 403 مقفول،
-        // مش 401 كود، عشان الشاشة تقول السبب الصح.
-        const priv = await privateMode(env);
-        if (!priv) return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
-        if (!(await sessionFor(env, request))) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
+        // جلسة سارية بتغني عن كود الغرفة في أي وضع: جهاز جديد بيفتح باللينك بس،
+        // قبل التفعيل وبعده. ومفيش جلسة: 403 مقفول لو الغرفة مقفولة، وإلا 401 كود.
+        if (!(await sessionFor(env, request))) {
+          if (await privateMode(env)) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
+          return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
+        }
+      }
+      // استرجاع الملكية ودخول الدعوة شغالين قبل التفعيل وبعده: صاحب الغرفة
+      // لازم يقدر يثبت نفسه قبل ما الغرفة تتقفل.
+      if (request.method === 'POST' && p === '/api/owner/redeem') {
+        return json(await redeemClaim(env, (await request.json().catch(() => ({}))).t));
+      }
+      if (request.method === 'POST' && p === '/api/join/grant') {
+        return json(await redeemGrant(env, (await request.json().catch(() => ({}))).g));
       }
       // وضع الغرفة المقفولة: مفيش قراءة ولا تشغيل من غير جلسة.
       if (await privateMode(env)) {
         const isClaimLink = (request.method === 'POST' && p === '/api/owner/claim-link') || (request.method === 'GET' && p === '/api/privacy');
         if (!isClaimLink) {
-          if (request.method === 'POST' && p === '/api/owner/redeem') {
-            return json(await redeemClaim(env, (await request.json().catch(() => ({}))).t));
-          }
-          if (request.method === 'POST' && p === '/api/join/grant') {
-            return json(await redeemGrant(env, (await request.json().catch(() => ({}))).g));
-          }
           const sess = await sessionFor(env, request);
           if (!sess) return json({ error: 'private', message: 'الغرفة مقفولة على صاحبها' }, 403);
           const ownerOnly = ['/api/lane', '/api/assign', '/api/task', '/api/task/status', '/api/topic', '/api/pause', '/api/bots', '/api/providers', '/api/reseed', '/api/_clear', '/api/suggestion', '/api/grant', '/api/grant/revoke'];
@@ -1069,7 +1078,10 @@ export default {
         const expected = String(env.ADMIN_CODE || '').trim();
         if (!expected || given !== expected) return json({ error: 'admin' }, 403);
         await setSetting(env, 'private_activated', '1');
-        return json({ ok: true, activated: true });
+        await setSetting(env, 'private_mode', '1');
+        const after = await privateState(env);
+        if (!after.on) return json({ ok: false, error: 'not_effective', mode: after.on ? 'private' : 'open' }, 500);
+        return json({ ok: true, activated: true, mode: 'private', configured: after.configured, invalid: after.invalid });
       }
       if (request.method === 'POST' && p === '/api/session/revoke') {
         const sess = await sessionFor(env, request);

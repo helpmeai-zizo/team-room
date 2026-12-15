@@ -465,8 +465,8 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   await R4.db.prepare("INSERT INTO settings (key, value) VALUES ('private_mode','1')").run();
   const l4 = await R4.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
   const o4 = await R4.call('POST', '/api/owner/redeem', { t: l4.json.token });
-  const hours = (o4.json.expires_at - Date.now()) / 3600000;
-  check('P15', 'an owner session is short-lived, not a year', true, hours <= 13 && hours > 0);
+  const days = (o4.json.expires_at - Date.now()) / 86400000;
+  check('P15', 'an owner session lasts long enough to be practical, not a year', true, days >= 29 && days <= 31);
   await R4.db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(Date.now() - 1000, o4.json.session).run();
   const expired = await R4.call('GET', '/api/state', undefined, { 'x-session': o4.json.session });
   check('P15b', 'and an expired session is refused', 403, expired.status);
