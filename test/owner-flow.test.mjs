@@ -102,6 +102,30 @@ await R.db.prepare("DELETE FROM settings WHERE key = 'private_mode'").run();
 const missing = await R.call('GET', '/api/privacy');
 rec('E15', 'a missing setting after activation stays closed', 'private', (missing.json || {}).mode);
 
+// ٧) استرجاع نسخة قاعدة قديمة من قبل التفعيل: شرط النشر بيمنع إعادة الفتح.
+{
+  // النسخة القديمة = إعدادات الغرفة رجعت لحالتها الأولى.
+  await R.db.prepare("DELETE FROM settings WHERE key IN ('private_mode','private_activated')").run();
+  const restored = await R.call('GET', '/api/privacy');
+  rec('E16', 'a restored pre-activation copy would look open on its own', 'open', (restored.json || {}).mode);
+
+  // شرط النشر بيتغلب على الإعدادات.
+  R.env.PRIVATE_REQUIRED = '1';
+  const forced = await R.call('GET', '/api/privacy');
+  rec('E17', 'the deployment requirement keeps the room private after a restore', ['private', true],
+    [(forced.json || {}).mode, (forced.json || {}).forced]);
+  const anon = await R.call('GET', '/api/state');
+  rec('E18', 'and an unauthenticated request is refused', 403, anon.status);
+
+  // صاحب الغرفة لسه بيدخل: اللينك بيتولّد بكود الإدارة وبيشتغل على القاعدة المرجوعة.
+  const l3 = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const rec3 = browser(R, l3.json.url);
+  await flush(40);
+  rec('E19', 'and the owner can still recover into the restored room', true, rec3.visible());
+  rec3.dom.window.close();
+  delete R.env.PRIVATE_REQUIRED;
+}
+
 [owner, sameBrowser, stranger, guest, expired, recovered].forEach((b) => b.dom.window.close());
 const failed = out.filter((o) => !o.ok).length;
 console.log(`\n${out.length - failed}/${out.length} passed`);

@@ -474,7 +474,7 @@ export const ROOM_HTML = `<!doctype html>
       .then(function(j){
         clearToken();
         if(j && j.session){ localStorage.setItem('room_session', j.session); return true; }
-        $('gateMsg').textContent=(j&&j.error)||'اللينك مش صالح';
+        $('gateMsg').textContent='اللينك مش صالح أو انتهى. اطلب لينك جديد وافتحه على المتصفح ده.';
         return false;
       }).catch(function(){ clearToken(); $('gateMsg').textContent='مش قادر أوصل بالغرفة'; return false; });
   }
@@ -776,7 +776,7 @@ export const ROOM_HTML = `<!doctype html>
     return fetch('/api/state' + q, {headers: h}).then(function(r){
       if(r.status === 304){ st.fails=0; $('conn').classList.add('on'); $('netbar').classList.add('hidden'); return { unchanged:true }; }
       if(r.status === 401){ gate('اكتب كود الغرفة علشان تدخل'); return null; }
-      if(r.status === 403){ gate('الغرفة مقفولة على صاحبها. افتح لينك الدخول اللي وصلك.'); return null; }
+      if(r.status === 403){ gate('الغرفة مقفولة على صاحبها. افتح لينك الدخول اللي وصلك على المتصفح ده، ولو اللينك انتهى اطلبه من جديد.'); return null; }
       if(!r.ok) throw new Error('http '+r.status);
       var tag = r.headers.get('etag'); if(tag) st.etag = tag;
       return r.json();

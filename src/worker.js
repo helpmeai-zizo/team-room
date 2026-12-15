@@ -777,6 +777,11 @@ async function dismissSuggestion(env, request) {
 
 // مقفول إلا لو الإعداد بيقول مفتوح صراحة. أي قيمة مش مفهومة = مقفول.
 async function privateState(env) {
+  // شرط على مستوى النشر: بيتغلب على أي إعداد جوّه قاعدة البيانات،
+  // فلو رجعت نسخة قديمة من القاعدة الغرفة ما تفتحش.
+  if (String(env.PRIVATE_REQUIRED || '').trim() === '1') {
+    return { on: true, configured: true, invalid: false, raw: 'env', activated: true, forced: true };
+  }
   const raw = await getSetting(env, 'private_mode');
   const activated = String((await getSetting(env, 'private_activated')) || '') === '1';
   if (raw === null || raw === undefined) {
@@ -1070,7 +1075,7 @@ export default {
       }
       if (request.method === 'GET' && p === '/api/privacy') {
         const st = await privateState(env);
-        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid, activated: !!st.activated });
+        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid, activated: !!st.activated, forced: !!st.forced });
       }
       // التفعيل نفسه: بكود الإدارة، وبيتسجل مرة واحدة للأبد.
       if (request.method === 'POST' && p === '/api/privacy/activate') {

@@ -509,6 +509,21 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('P18c', 'an expired link is refused', 'اللينك مش صالح', (stale.json || {}).error);
 }
 
+// 27d — شرط النشر بيمنع إعادة الفتح بعد استرجاع نسخة قديمة
+{
+  const R = await makeRoom();
+  R.env.PRIVATE_REQUIRED = '1';
+  const st = await R.call('GET', '/api/privacy');
+  check('P19', 'the deployment requirement wins over room settings', ['private', true], [(st.json || {}).mode, (st.json || {}).forced]);
+  const anon = await R.call('GET', '/api/state');
+  check('P19b', 'and unauthenticated access is refused', 403, anon.status);
+  const link = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
+  const own = await R.call('POST', '/api/owner/redeem', { t: link.json.token });
+  const ok = await R.call('GET', '/api/state', undefined, { 'x-session': own.json.session });
+  check('P19c', 'while the owner still gets in', 200, ok.status);
+  delete R.env.PRIVATE_REQUIRED;
+}
+
 // 26b — الوضع المقفول مقفول: الغرفة المفتوحة زي ما هي
 {
   const R = await makeRoom();
