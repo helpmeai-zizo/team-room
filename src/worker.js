@@ -273,8 +273,13 @@ async function getState(env, url) {
     ? await env.DB.prepare('SELECT 1 AS x FROM messages WHERE id < ? LIMIT 1').bind(oldestId).first()
     : null;
   const now = Date.now();
+  // اللي بيتفرّج بس ما يقعدش في قايمة الموجودين: اسم ما كتبش ولا رسالة في الغرفة
+  // بيموت بعد ٢٠ ثانية، واللي بيكتب بيفضل ٩٠. مفيش حد غريب بيقعد في القايمة بتاعته.
+  const posted = new Set(
+    (await env.DB.prepare('SELECT DISTINCT sender FROM messages').all()).results.map((r) => r.sender)
+  );
   const online = pres.results
-    .filter((r) => now - r.last_seen < 90000)
+    .filter((r) => now - r.last_seen < (posted.has(r.name) ? 90000 : 20000))
     .map((r) => ({ name: r.name, kind: r.kind }));
   // البوتات اللي في الروستر بس (البوت اللي اتشال ما يفضلش ظاهر كأنه موجود)
   for (const b of roster) if (b.enabled && !online.some((o) => o.name === b.name)) online.push({ name: b.name, kind: 'bot' });

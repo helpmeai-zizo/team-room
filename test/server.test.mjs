@@ -576,6 +576,19 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S34g', 'a link that is not http is refused', true, !!(bad.json && bad.json.error));
 }
 
+// 35 — اللي بيتفرّج بس ما يقعدش في قايمة الموجودين
+{
+  const R = await makeRoom();
+  const now = Date.now();
+  await R.db.prepare("INSERT INTO presence (name, kind, last_seen) VALUES ('مشاهدة','human',?)").bind(now - 30000).run();
+  await R.db.prepare("INSERT INTO presence (name, kind, last_seen) VALUES ('مازن عمر','human',?)").bind(now - 30000).run();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('مازن عمر','human','اهلا',?)").bind(new Date().toISOString()).run();
+  const st = await R.state();
+  const names = (st.online || []).map((o) => o.name);
+  check('S35', 'a reader who never posted is gone from the online list', false, names.includes('مشاهدة'));
+  check('S35b', 'someone who has posted stays', true, names.includes('مازن عمر'));
+}
+
 uninstall();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
