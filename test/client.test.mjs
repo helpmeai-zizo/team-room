@@ -181,6 +181,28 @@ const okJson = (obj) => ({ ok: true, status: 200, headers: { get: () => '' }, js
   h.dom.window.close();
 }
 
+// ------------------------------------------------------- C10 the summary and the rail agree
+{
+  const stale = Date.now() - 3 * 60 * 60 * 1000; // ساعة وشوية من غير تحديث
+  const h = boot({
+    handler: async () => okJson(fixture({
+      lanes: [
+        { name: 'الدمج', status: 'شغال', now: 'S5 مقفول والجاي S62', updated_at: stale, stopped: 0 },
+        { name: 'الصوت', status: 'خلص', now: 'المكساج اتسلم', updated_at: Date.now(), stopped: 0 },
+      ],
+    })),
+  });
+  await flush();
+  const sum = h.w.document.querySelector('#railSum').textContent;
+  h.w.document.querySelector('#railBtn').dispatchEvent(new h.w.MouseEvent('click', { bubbles: true }));
+  await flush();
+  const strip = h.w.document.querySelector('#strip').textContent;
+  rec('C10', 'a lane the summary calls silent says ساكت on its own card', true, sum.includes('ساكت') && strip.includes('ساكت'));
+  rec('C10b', 'and the summary does not claim nobody is working while a lane reports work', false,
+    sum.includes('مفيش حد شغال') && strip.includes('شغال'));
+  h.dom.window.close();
+}
+
 const bad = out.filter((o) => !o.ok).length;
 console.log(`\n${out.length - bad}/${out.length} passed`);
 process.exit(bad ? 1 : 0);

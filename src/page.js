@@ -541,8 +541,11 @@ export const ROOM_HTML = `<!doctype html>
     return lanes.map(function(L){
       var k=laneState(L), txt=L.now||'مفيش تحديث';
       var rep=(L.status==='خلص')?'<span class="rep">تقرير</span>':'';
+      // المسار اللي بيقول شغال ومابقاش يبعت حاجة بيتكتب عليه ساكت،
+      // عشان سطر الملخص فوق ما يقولش حاجة والكارت تحته يقول عكسها.
+      var chip=(k==='stall')?'<span class="pill stall">ساكت</span>':'';
       return '<div class="lrow '+k+'" role="button" tabindex="0" data-open="'+esc(L.name)+'" aria-label="'+esc(L.name+'، '+L.status+'، '+txt+'، '+(rep?'تقرير مكتوب بدون ملف':''))+'">'+
-        '<span class="ld"></span><span class="ln">'+esc(L.name)+rep+'</span>'+
+        '<span class="ld"></span><span class="ln">'+esc(L.name)+rep+chip+'</span>'+
         '<span class="lw">'+esc(txt)+'</span>'+
         '<span class="la">'+(L.now?ago(L.updated_at):'')+'</span></div>';
     }).join('');

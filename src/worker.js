@@ -41,6 +41,7 @@ async function ensureSchema(env) {
   try { await env.DB.prepare('ALTER TABLE lanes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN refunds INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN start_no INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN inflight INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
   schemaReady = true;
 }
@@ -255,7 +256,7 @@ async function getState(env, url) {
       : env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT ?').bind(HISTORY_LIMIT).all(),
     env.DB.prepare("SELECT id, title, assignee, status, updated_at FROM tasks ORDER BY (status = 'done'), id DESC LIMIT 60").all(),
     env.DB.prepare('SELECT name, kind, last_seen FROM presence').all(),
-    env.DB.prepare('SELECT turns_left FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first(),
+    env.DB.prepare('SELECT turns_left, COALESCE(inflight, 0) AS inflight FROM rounds WHERE active = 1 ORDER BY id DESC LIMIT 1').first(),
     getKeys(env),
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
@@ -277,7 +278,8 @@ async function getState(env, url) {
     oldestId,
     tasks: tasks.results,
     online,
-    pending: round ? round.turns_left : 0,
+    // الرد اللي لسه بيتكتب جزء من الشغل الجاري، مش صفر.
+    pending: round ? round.turns_left + (round.inflight || 0) : 0,
     paused: await isPaused(env),
     lanes: lanes.results.filter((l) => !roster.some((b) => b.name === l.name)),
     topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
@@ -469,7 +471,11 @@ async function claimTurn(env, roundId) {
     )
       .bind(roundId, cur.turn_no)
       .run();
-    if (upd.meta.changes) return { turns_left: cur.turns_left - 1, turn_no: cur.turn_no + 1, start_no: cur.start_no || 0 };
+    if (upd.meta.changes) {
+      // الدور اللي اتحجز لسه شغال: بيتحسب في العدّاد لحد ما يخلص.
+      await env.DB.prepare('UPDATE rounds SET inflight = inflight + 1 WHERE id = ?').bind(roundId).run();
+      return { turns_left: cur.turns_left - 1, turn_no: cur.turn_no + 1, start_no: cur.start_no || 0 };
+    }
   }
   return null;
 }
@@ -510,10 +516,20 @@ async function stepRound(env) {
   if (!round) return { idle: true };
   const claim = await claimTurn(env, round.id);
   if (!claim) {
-    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
+    // مفيش أدوار فاضلة: الجولة بتقفل بس لما اللي شغال يخلص، عشان العدّاد ما ينزلش
+    // لصفر ورد لسه بيتكتب.
+    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND inflight <= 0').bind(round.id).run();
     return { idle: true };
   }
-  if (claim.turns_left <= 0) await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
+  try {
+    return await runTurn(env, round, claim);
+  } finally {
+    await env.DB.prepare('UPDATE rounds SET inflight = MAX(inflight - 1, 0) WHERE id = ?').bind(round.id).run();
+    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND turns_left <= 0 AND inflight <= 0').bind(round.id).run();
+  }
+}
+
+async function runTurn(env, round, claim) {
   const roster = (await getBots(env)).filter((b) => b.enabled);
   if (!roster.length) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();

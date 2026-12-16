@@ -1,6 +1,6 @@
 // Server-side checks. Every case here failed on main (see REPORT.md for the output).
 // Run: node --experimental-sqlite test/server.test.mjs
-import { installFetch, makeRoom, queueModel, reply, modelCalls, ADMIN_CODE } from './harness.mjs';
+import { installFetch, makeRoom, queueModel, reply, modelCalls, ADMIN_CODE, sleep } from './harness.mjs';
 import { systemPrompt, userPrompt, roundTurns } from '../src/bots.js';
 
 const uninstall = installFetch();
@@ -499,6 +499,21 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S29a', 'a plain remark caps at two speakers', 2, roundTurns('عايز أشوف الشغل', 3));
   check('S29b', 'a question still gets one more than the bots', 3, roundTurns('إيه اللي ناقص؟', 2));
   check('S29c', 'and never runs past the turn ceiling', 4, roundTurns('إيه اللي ناقص؟', 9));
+}
+
+// 30 — الدور اللي لسه بيتكتب بيتحسب في pending
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('مازن عمر','human','الشغل واقف ليه؟',?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 1);
+  queueModel({ ...reply.okGemini('الإضاءة مستنية النور يا مازن.'), delay: 600 });
+  const running = tick(R);
+  await sleep(150);
+  const during = await R.state();
+  await running;
+  const after = await R.state();
+  check('S30', 'a turn that is still running counts as pending', 1, during.pending);
+  check('S30b', 'and the count clears when the reply lands', 0, after.pending);
 }
 
 uninstall();
