@@ -562,19 +562,19 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const dmj = (bare.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S34', 'a lane working with nothing to open carries no progress line', '', dmj.now);
   check('S34b', 'and it is flagged as needing proof', true, dmj.needsProof === true);
-  const made = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'لقطة الدمج', url: 'https://example.com/frame.png', by: 'مازن' });
+  const made = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'لقطة الدمج', url: 'https://example.com/frame.png' }, { 'x-admin-code': ADMIN_CODE });
   const proposed = await R.state();
   const p1 = (proposed.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S34c', 'a proposed artifact is not shown until it is confirmed', 0, (p1.artifacts || []).length);
   check('S34d', 'and the lane still cannot claim progress', '', p1.now);
-  await R.call('POST', '/api/artifact/confirm', { id: made.json.id });
+  await R.call('POST', '/api/artifact/confirm', { id: made.json.id }, { 'x-admin-code': ADMIN_CODE });
   const done = await R.state();
   const d1 = (done.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S34e', 'once confirmed the lane shows the thing he can open', 1, (d1.artifacts || []).length);
   check('S34f', 'and only then does its progress line stand', 'S5 مقفول والجاي S62', d1.now);
-  const bad = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'x', url: 'javascript:alert(1)' });
+  const bad = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'x', url: 'javascript:alert(1)' }, { 'x-admin-code': ADMIN_CODE });
   check('S34g', 'a link that is not http is refused', true, !!(bad.json && bad.json.error));
-  const two = await R.call('POST', '/api/artifact', { lane: 'الصوت', label: 'ملف المكساج', url: 'https://example.com/mix.wav' });
+  const two = await R.call('POST', '/api/artifact', { lane: 'الصوت', label: 'ملف المكساج', url: 'https://example.com/mix.wav' }, { 'x-admin-code': ADMIN_CODE });
   const sheet = await R.state();
   check('S34h', 'the settings sheet can see what is still proposed', true, (sheet.artifacts || []).some((a) => a.id === two.json.id && a.status === 'proposed'));
   check('S34i', 'while the lane itself still shows nothing', 0, ((sheet.lanes || []).find((l) => l.name === 'الصوت') || {}).artifacts.length || 0);
@@ -591,6 +591,28 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const names = (st.online || []).map((o) => o.name);
   check('S35', 'a reader who never posted is gone from the online list', false, names.includes('مشاهدة'));
   check('S35b', 'someone who has posted stays', true, names.includes('مازن عمر'));
+}
+
+// 36 — الحاجة ما بتظهرش إلا بموافقة صاحب الغرفة، والمنتج بيتسجل بتوكنه
+{
+  const R = await makeRoom();
+  const anon = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://example.com/a.png' });
+  check('S36', 'adding without a producer token or the admin code is refused', true, !!(anon.json && anon.json.error));
+  const spoof = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://example.com/b.png', by: 'الرندر' }, { 'x-producer-token': 'made-up' });
+  check('S36b', 'a made-up token is refused', true, !!(spoof.json && spoof.json.error));
+  const mint = await R.call('POST', '/api/producer-token', { label: 'خط الرندر' }, { 'x-admin-code': ADMIN_CODE });
+  check('S36c', 'the owner can mint a producer token', true, !!(mint.json && mint.json.token));
+  const added = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'فريم', url: 'https://example.com/c.png', by: 'الرندر' }, { 'x-producer-token': mint.json.token });
+  check('S36d', 'the producer is recorded from the token, not from the typed name', 'خط الرندر', added.json && added.json.producer);
+  const noConfirm = await R.call('POST', '/api/artifact/confirm', { id: added.json.id });
+  check('S36e', 'a producer cannot put its own link on his screen', true, !!(noConfirm.json && noConfirm.json.error));
+  const st = await R.state();
+  check('S36f', 'and the lane still shows nothing', 0, ((st.lanes || []).find((l) => l.name === 'الدمج') || {}).artifacts.length || 0);
+  const confirmed = await R.call('POST', '/api/artifact/confirm', { id: added.json.id }, { 'x-admin-code': ADMIN_CODE });
+  const st2 = await R.state();
+  const lane = (st2.lanes || []).find((l) => l.name === 'الدمج') || {};
+  check('S36g', 'the owner confirms and only then it appears', [true, 1, 'خط الرندر'],
+    [!!(confirmed.json && confirmed.json.ok), (lane.artifacts || []).length, (lane.artifacts || [])[0] ? lane.artifacts[0].producer : '']);
 }
 
 uninstall();

@@ -35,6 +35,7 @@ async function ensureSchema(env) {
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS dedupe (k TEXT PRIMARY KEY, msg_id INTEGER NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, label TEXT NOT NULL, url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'proposed', added_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, confirmed_at TEXT NOT NULL DEFAULT '')"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS producer_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, token TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, bot TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')"),
@@ -44,6 +45,8 @@ async function ensureSchema(env) {
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN start_no INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN inflight INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare("ALTER TABLE rounds ADD COLUMN last_bot TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
+  try { await env.DB.prepare("ALTER TABLE artifacts ADD COLUMN producer_id INTEGER NOT NULL DEFAULT 0").run(); } catch (e) {}
+  try { await env.DB.prepare("ALTER TABLE artifacts ADD COLUMN producer TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
   if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
   schemaReady = true;
 }
@@ -265,8 +268,8 @@ async function getState(env, url) {
     getKeys(env),
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
-    env.DB.prepare("SELECT id, lane, label, url FROM artifacts WHERE status = 'confirmed' ORDER BY id DESC").all(),
-    env.DB.prepare('SELECT id, lane, label, url, status FROM artifacts ORDER BY id DESC LIMIT 40').all(),
+    env.DB.prepare("SELECT id, lane, label, url, producer FROM artifacts WHERE status = 'confirmed' ORDER BY id DESC").all(),
+    env.DB.prepare('SELECT id, lane, label, url, status, producer FROM artifacts ORDER BY id DESC LIMIT 40').all(),
     getBots(env),
   ]);
   const oldestId = msgs.results.length ? msgs.results[msgs.results.length - 1].id : 0;
@@ -970,21 +973,50 @@ function cleanUrl(raw) {
   return u;
 }
 
+function adminOk(env, request) {
+  const given = String(request.headers.get('x-admin-code') || '').trim();
+  const expected = String(env.ADMIN_CODE || '').trim();
+  return !!expected && given === expected;
+}
+
+// مين اللي بيضيف: توكن بيخص اللي أنتجه، أو كود صاحب الغرفة. الاسم المكتوب في
+// الطلب ما بيتصدقش، عشان الشيب ما يقولش إنه جاي من مسار وهو جاي من مكان تاني.
+async function producerFor(env, request) {
+  if (adminOk(env, request)) return { id: 0, label: 'المالك' };
+  const token = String(request.headers.get('x-producer-token') || '').trim();
+  if (!token) return null;
+  const row = await env.DB.prepare('SELECT id, label FROM producer_tokens WHERE token = ? AND revoked = 0').bind(token).first();
+  return row ? { id: row.id, label: row.label } : null;
+}
+
+async function mintProducerToken(env, request) {
+  if (!adminOk(env, request)) return { error: 'admin', message: 'ده لصاحب الغرفة' };
+  const body = await request.json().catch(() => ({}));
+  const label = cleanName(body.label) || '';
+  if (!label) return { error: 'اكتب اسم المنتج' };
+  const token = 'pk_' + crypto.randomUUID().replace(/-/g, '');
+  await env.DB.prepare('INSERT INTO producer_tokens (label, token, created_at) VALUES (?, ?, ?)').bind(label, token, new Date().toISOString()).run();
+  return { ok: true, label, token };
+}
+
 async function addArtifact(env, request) {
+  const who = await producerFor(env, request);
+  if (!who) return { error: 'لازم توكن منتج أو كود الإدارة' };
   const body = await request.json().catch(() => ({}));
   const lane = String(body.lane || '').trim().slice(0, 40);
   const label = String(body.label || '').trim().slice(0, 60);
   const url = cleanUrl(body.url);
-  const by = cleanName(body.by) || '';
   if (!lane || !label || !url) return { error: 'محتاج مسار واسم ورابط http' };
-  const row = await env.DB.prepare("INSERT INTO artifacts (lane, label, url, status, added_by, created_at) VALUES (?, ?, ?, 'proposed', ?, ?)")
-    .bind(lane, label, url, by, new Date().toISOString())
+  const row = await env.DB.prepare("INSERT INTO artifacts (lane, label, url, status, added_by, producer_id, producer, created_at) VALUES (?, ?, ?, 'proposed', ?, ?, ?, ?)")
+    .bind(lane, label, url, who.label, who.id, who.label, new Date().toISOString())
     .run();
   await bumpRev(env);
-  return { ok: true, id: row.meta.last_row_id, status: 'proposed' };
+  return { ok: true, id: row.meta.last_row_id, status: 'proposed', producer: who.label };
 }
 
 async function confirmArtifact(env, request) {
+  // الموافقة على إن حاجة تظهر لمازن: صاحب الغرفة بس.
+  if (!adminOk(env, request)) return { error: 'admin', message: 'الموافقة محتاجة كود الإدارة' };
   const body = await request.json().catch(() => ({}));
   const id = parseInt(body.id, 10);
   if (!id) return { error: 'محتاج رقم الحاجة' };
@@ -1050,7 +1082,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion', '/api/delete', '/api/artifact', '/api/artifact/confirm'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion', '/api/delete', '/api/artifact', '/api/artifact/confirm', '/api/producer-token'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -1082,6 +1114,7 @@ export default {
       if (request.method === 'POST' && p === '/api/delete') return json(await deleteByIds(env, request));
       if (request.method === 'POST' && p === '/api/artifact') return json(await addArtifact(env, request));
       if (request.method === 'POST' && p === '/api/artifact/confirm') return json(await confirmArtifact(env, request));
+      if (request.method === 'POST' && p === '/api/producer-token') return json(await mintProducerToken(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));

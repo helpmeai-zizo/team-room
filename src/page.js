@@ -762,7 +762,7 @@ export const ROOM_HTML = `<!doctype html>
     }
     var arts=s.artifacts||[];
     if($('artList')) $('artList').innerHTML = arts.length ? arts.map(function(a){
-      var state=a.status==='confirmed'?'متفق عليه':'مقترح — افتحه الأول';
+      var state=(a.status==='confirmed'?'متفق عليه':'مقترح — افتحه الأول')+(a.producer?' · '+a.producer:'');
       return '<div class="row" style="align-items:center">'+
         '<a class="chip" href="'+esc(a.url)+'" target="_blank" rel="noopener noreferrer">'+esc(a.label)+'</a>'+
         '<span class="sub" style="flex:1">'+esc(a.lane)+' · '+state+'</span>'+
@@ -923,13 +923,15 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
     if(t.dataset && (t.dataset.artOk || t.dataset.artDel)){
       var body = t.dataset.artOk ? {id:Number(t.dataset.artOk), action:'confirm'} : {id:Number(t.dataset.artDel), action:'delete'};
-      fetch('/api/artifact/confirm',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(){ return load(); });
+      var hh=hdr(); if(st.admin) hh['x-admin-code']=st.admin;
+      fetch('/api/artifact/confirm',{method:'POST',headers:hh,body:JSON.stringify(body)}).then(function(){ return load(); });
       return;
     }
     if(t.id==='artAdd'){
       var lane=($('artLane')||{}).value, label=($('artLabel')||{}).value.trim(), url=($('artUrl')||{}).value.trim();
       if(!label || !url){ note('اكتب اسم الحاجة والرابط'); return; }
-      fetch('/api/artifact',{method:'POST',headers:hdr(),body:JSON.stringify({lane:lane, label:label, url:url, by:st.name})})
+      var h2=hdr(); if(st.admin) h2['x-admin-code']=st.admin;
+      fetch('/api/artifact',{method:'POST',headers:h2,body:JSON.stringify({lane:lane, label:label, url:url})})
         .then(function(r){ return r.json(); }).then(function(j){
           if(j && j.error){ note(j.error); return; }
           $('artLabel').value=''; $('artUrl').value='';
