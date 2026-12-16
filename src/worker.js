@@ -1016,7 +1016,7 @@ export default {
       if (request.method === 'POST' && p === '/api/join') return json(await join(env, request));
       if (request.method === 'POST' && p === '/api/say') {
         const res = await say(env, request);
-        if (res.ok) ctx.waitUntil(runRound(env, 22000));
+        if (res.ok) ctx.waitUntil(runRound(env, 45000));
         return json(res);
       }
       if (request.method === 'POST' && p === '/api/tick') return json(await stepRound(env));
