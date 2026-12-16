@@ -47,6 +47,8 @@ async function ensureSchema(env) {
   try { await env.DB.prepare("ALTER TABLE rounds ADD COLUMN last_bot TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
   try { await env.DB.prepare("ALTER TABLE artifacts ADD COLUMN producer_id INTEGER NOT NULL DEFAULT 0").run(); } catch (e) {}
   try { await env.DB.prepare("ALTER TABLE artifacts ADD COLUMN producer TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
+  try { await env.DB.prepare('ALTER TABLE artifacts ADD COLUMN http_status INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  try { await env.DB.prepare("ALTER TABLE artifacts ADD COLUMN checked_at TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
   if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
   schemaReady = true;
 }
@@ -269,7 +271,7 @@ async function getState(env, url) {
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
     env.DB.prepare("SELECT id, lane, label, url, producer FROM artifacts WHERE status = 'confirmed' ORDER BY id DESC").all(),
-    env.DB.prepare('SELECT id, lane, label, url, status, producer FROM artifacts ORDER BY id DESC LIMIT 40').all(),
+    env.DB.prepare('SELECT id, lane, label, url, status, producer, http_status, checked_at FROM artifacts ORDER BY id DESC LIMIT 40').all(),
     getBots(env),
   ]);
   const oldestId = msgs.results.length ? msgs.results[msgs.results.length - 1].id : 0;
@@ -307,7 +309,8 @@ async function getState(env, url) {
         const proof = mine.length > 0;
         const status = stale ? 'ساكت' : l.status;
         const working = status === 'شغال';
-        return { ...l, status, now: (stale || (working && !proof)) ? '' : l.now, artifacts: mine, needsProof: working && !proof };
+        const line = isWorkLine(l.now) ? l.now : '';
+        return { ...l, status, now: (stale || (working && !proof)) ? '' : line, artifacts: mine, needsProof: working && !proof };
       }),
     topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
     steps: steps.results,
@@ -999,6 +1002,39 @@ async function mintProducerToken(env, request) {
   return { ok: true, label, token };
 }
 
+// عنوان داخلي أو غير عام ما بيتجابش من الوركر.
+function looksPrivate(u) {
+  let host = '';
+  try { host = new URL(u).hostname.toLowerCase(); } catch (e) { return true; }
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.invalid') || host.endsWith('.internal')) return true;
+  if (/^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return true;
+  if (host === '[::1]' || host === '::1') return true;
+  return false;
+}
+
+async function checkUrl(url) {
+  if (looksPrivate(url)) return { ok: false, status: 0 };
+  try {
+    const r = await fetch(url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'team-room-link-check' } });
+    try { if (r.body) r.body.cancel(); } catch (e) {}
+    return { ok: r.status >= 200 && r.status < 300, status: r.status };
+  } catch (e) {
+    return { ok: false, status: 0 };
+  }
+}
+
+// سطر حالة المسار لازم يبقى جملة عن شغل. تحية أو ساعة لوحدها أو كلمة مقطوعة
+// مش حالة، وبترجع «مفيش تحديث».
+const GREET_RE = /^\s*(?:صباح الخير|صباح النور|مساء الخير|مساء النور|أهلا|أهلاً|اهلا|مرحبا|مرحبًا|السلام عليكم|هاي|hi|hello)(?=\s|$|[-–—،.,:])/i;
+function isWorkLine(raw) {
+  const t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  if (/^[\d:.,\/\-\s]+$/.test(t)) return false;            // 22:32 أو 12/5
+  if (GREET_RE.test(t)) return false;                          // تحية في أول السطر
+  if (t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w.length > 1).length < 3) return false; // كلمة أو كلمتين
+  return true;
+}
+
 async function addArtifact(env, request) {
   const who = await producerFor(env, request);
   if (!who) return { error: 'لازم توكن منتج أو كود الإدارة' };
@@ -1007,6 +1043,7 @@ async function addArtifact(env, request) {
   const label = String(body.label || '').trim().slice(0, 60);
   const url = cleanUrl(body.url);
   if (!lane || !label || !url) return { error: 'محتاج مسار واسم ورابط http' };
+  if (looksPrivate(url)) return { error: 'الرابط ده مش عنوان عام' };
   const row = await env.DB.prepare("INSERT INTO artifacts (lane, label, url, status, added_by, producer_id, producer, created_at) VALUES (?, ?, ?, 'proposed', ?, ?, ?, ?)")
     .bind(lane, label, url, who.label, who.id, who.label, new Date().toISOString())
     .run();
@@ -1024,7 +1061,18 @@ async function confirmArtifact(env, request) {
   if (act === 'delete') {
     await env.DB.prepare('DELETE FROM artifacts WHERE id = ?').bind(id).run();
   } else {
-    await env.DB.prepare("UPDATE artifacts SET status = 'confirmed', confirmed_at = ? WHERE id = ?").bind(new Date().toISOString(), id).run();
+    const row = await env.DB.prepare('SELECT url FROM artifacts WHERE id = ?').bind(id).first();
+    if (!row) return { error: 'الحاجة دي مش موجودة' };
+    // «افتحه الأول» مش كلام في شيت: السيرفر بيجيب الرابط بنفسه، وما بيوافقش
+    // غير لما يرجع ٢xx. اللينك الميت والغلط بيتقفل هنا.
+    const check = await checkUrl(row.url);
+    if (!check.ok) {
+      await env.DB.prepare("UPDATE artifacts SET http_status = ?, checked_at = ? WHERE id = ?").bind(check.status, new Date().toISOString(), id).run();
+      return { error: 'الرابط مش راجع حاجة (' + (check.status || 'مفيش رد') + ')', http_status: check.status };
+    }
+    await env.DB.prepare("UPDATE artifacts SET status = 'confirmed', confirmed_at = ?, http_status = ?, checked_at = ? WHERE id = ?")
+      .bind(new Date().toISOString(), check.status, new Date().toISOString(), id)
+      .run();
   }
   await bumpRev(env);
   return { ok: true, id, action: act };

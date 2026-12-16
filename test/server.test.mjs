@@ -562,7 +562,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const dmj = (bare.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S34', 'a lane working with nothing to open carries no progress line', '', dmj.now);
   check('S34b', 'and it is flagged as needing proof', true, dmj.needsProof === true);
-  const made = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'لقطة الدمج', url: 'https://example.com/frame.png' }, { 'x-admin-code': ADMIN_CODE });
+  const made = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'لقطة الدمج', url: 'https://room.test/frame.png' }, { 'x-admin-code': ADMIN_CODE });
   const proposed = await R.state();
   const p1 = (proposed.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S34c', 'a proposed artifact is not shown until it is confirmed', 0, (p1.artifacts || []).length);
@@ -574,7 +574,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S34f', 'and only then does its progress line stand', 'S5 مقفول والجاي S62', d1.now);
   const bad = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'x', url: 'javascript:alert(1)' }, { 'x-admin-code': ADMIN_CODE });
   check('S34g', 'a link that is not http is refused', true, !!(bad.json && bad.json.error));
-  const two = await R.call('POST', '/api/artifact', { lane: 'الصوت', label: 'ملف المكساج', url: 'https://example.com/mix.wav' }, { 'x-admin-code': ADMIN_CODE });
+  const two = await R.call('POST', '/api/artifact', { lane: 'الصوت', label: 'ملف المكساج', url: 'https://room.test/mix.wav' }, { 'x-admin-code': ADMIN_CODE });
   const sheet = await R.state();
   check('S34h', 'the settings sheet can see what is still proposed', true, (sheet.artifacts || []).some((a) => a.id === two.json.id && a.status === 'proposed'));
   check('S34i', 'while the lane itself still shows nothing', 0, ((sheet.lanes || []).find((l) => l.name === 'الصوت') || {}).artifacts.length || 0);
@@ -596,13 +596,13 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
 // 36 — الحاجة ما بتظهرش إلا بموافقة صاحب الغرفة، والمنتج بيتسجل بتوكنه
 {
   const R = await makeRoom();
-  const anon = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://example.com/a.png' });
+  const anon = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://room.test/a.png' });
   check('S36', 'adding without a producer token or the admin code is refused', true, !!(anon.json && anon.json.error));
-  const spoof = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://example.com/b.png', by: 'الرندر' }, { 'x-producer-token': 'made-up' });
+  const spoof = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'حاجة', url: 'https://room.test/b.png', by: 'الرندر' }, { 'x-producer-token': 'made-up' });
   check('S36b', 'a made-up token is refused', true, !!(spoof.json && spoof.json.error));
   const mint = await R.call('POST', '/api/producer-token', { label: 'خط الرندر' }, { 'x-admin-code': ADMIN_CODE });
   check('S36c', 'the owner can mint a producer token', true, !!(mint.json && mint.json.token));
-  const added = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'فريم', url: 'https://example.com/c.png', by: 'الرندر' }, { 'x-producer-token': mint.json.token });
+  const added = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'فريم', url: 'https://room.test/c.png', by: 'الرندر' }, { 'x-producer-token': mint.json.token });
   check('S36d', 'the producer is recorded from the token, not from the typed name', 'خط الرندر', added.json && added.json.producer);
   const noConfirm = await R.call('POST', '/api/artifact/confirm', { id: added.json.id });
   check('S36e', 'a producer cannot put its own link on his screen', true, !!(noConfirm.json && noConfirm.json.error));
@@ -613,6 +613,33 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const lane = (st2.lanes || []).find((l) => l.name === 'الدمج') || {};
   check('S36g', 'the owner confirms and only then it appears', [true, 1, 'خط الرندر'],
     [!!(confirmed.json && confirmed.json.ok), (lane.artifacts || []).length, (lane.artifacts || [])[0] ? lane.artifacts[0].producer : '']);
+}
+
+// 37 — الموافقة بتفتح الرابط بنفسها، والرابط الميت ما بيتوافقش عليه
+{
+  const R = await makeRoom();
+  const dead = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'ميت', url: 'http://nothing-here.invalid/dead' }, { 'x-admin-code': ADMIN_CODE });
+  check('S37', 'a link that can never resolve is refused before it is stored', true, !!(dead.json && dead.json.error));
+  const live = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'شغال', url: 'https://room.test/frame.png' }, { 'x-admin-code': ADMIN_CODE });
+  const ok = await R.call('POST', '/api/artifact/confirm', { id: live.json.id }, { 'x-admin-code': ADMIN_CODE });
+  const st = await R.state();
+  const lane = (st.lanes || []).find((l) => l.name === 'الدمج') || {};
+  check('S37b', 'a reachable link is confirmed and its status is recorded', [true, 200, 1],
+    [!!(ok.json && ok.json.ok), (st.artifacts || []).find((a) => a.id === live.json.id).http_status, (lane.artifacts || []).length]);
+}
+
+// 38 — سطر الحالة لازم يبقى جملة عن شغل
+{
+  const R = await makeRoom();
+  const now = Date.now();
+  await R.db.prepare("UPDATE lanes SET status='خلص', now='22:32', updated_at=? WHERE name='الخارجي'").bind(now).run();
+  await R.db.prepare("UPDATE lanes SET status='خلص', now='صباح الخير - مفيش حاجة جديدة على درايف طول الليل', updated_at=? WHERE name='الرندر'").bind(now).run();
+  await R.db.prepare("UPDATE lanes SET status='خلص', now='الشوت خلص وراجع للمراجعة النهاردة', updated_at=? WHERE name='الصوت'").bind(now).run();
+  const st = await R.state();
+  const lane = (n) => (st.lanes || []).find((l) => l.name === n) || {};
+  check('S38', 'a bare clock time is not a status line', '', lane('الخارجي').now);
+  check('S38b', 'a greeting frozen into a status is not a status line', '', lane('الرندر').now);
+  check('S38c', 'a sentence about work stays', 'الشوت خلص وراجع للمراجعة النهاردة', lane('الصوت').now);
 }
 
 uninstall();

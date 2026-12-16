@@ -22,6 +22,10 @@ export function installFetch() {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const u = String(url);
+    if (/^https:\/\/room\.test\//.test(u)) {
+      // روابط الحاجات اللي بتتفتح: الفيكستشر بيرد ٢٠٠ زي سيرفر شغال.
+      return { ok: true, status: 200, json: async () => ({}), text: async () => 'ok', body: null };
+    }
     if (!/generativelanguage|api\.groq|openai\/v1|api\.mistral|api\.cerebras|openrouter|integrate\.api\.nvidia/.test(u)) {
       return realFetch(url, init);
     }
