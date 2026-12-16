@@ -203,6 +203,28 @@ const okJson = (obj) => ({ ok: true, status: 200, headers: { get: () => '' }, js
   h.dom.window.close();
 }
 
+// ------------------------------------------------------- C11 what he can open, and what he cannot
+{
+  const h = boot({
+    handler: async () => okJson(fixture({
+      lanes: [
+        { name: 'الدمج', status: 'شغال', now: '', updated_at: Date.now(), stopped: 0, needsProof: true, artifacts: [] },
+        { name: 'الصوت', status: 'شغال', now: 'المكساج اتسلم', updated_at: Date.now(), stopped: 0, needsProof: false,
+          artifacts: [{ id: 7, lane: 'الصوت', label: 'لقطة المكساج', url: 'https://example.com/frame.png' }] },
+      ],
+    })),
+  });
+  await flush();
+  h.w.document.querySelector('#railBtn').dispatchEvent(new h.w.MouseEvent('click', { bubbles: true }));
+  await flush();
+  const strip = h.w.document.querySelector('#strip');
+  const chip = strip.querySelector('a.chip');
+  rec('C11', 'a lane with something to open shows a tappable chip', true, !!chip && chip.getAttribute('href') === 'https://example.com/frame.png');
+  rec('C11b', 'and the chip opens away from the room', '_blank', chip ? chip.getAttribute('target') : 'none');
+  rec('C11c', 'a lane working with nothing to open says so instead of pretending', true, strip.textContent.includes('مفيش حاجة تتفتح لسه'));
+  h.dom.window.close();
+}
+
 const bad = out.filter((o) => !o.ok).length;
 console.log(`\n${out.length - bad}/${out.length} passed`);
 process.exit(bad ? 1 : 0);

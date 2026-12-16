@@ -277,6 +277,9 @@ background:var(--s2);color:var(--tx);font-size:13px;font-family:inherit;outline:
 .icon-btn.xs{width:44px;height:44px;font-size:16px;flex:0 0 auto;border:0;background:transparent;color:var(--tx3)}
 .icon-btn.xs:hover{background:rgba(255,255,255,.06);color:var(--tx)}
 .topic-k{font-size:10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;padding:0 8px 8px 30px}
+.chip{font-size:11.5px;color:#9ecbff;border:1px solid rgba(120,170,255,.3);border-radius:999px;padding:3px 9px;text-decoration:none;background:rgba(120,170,255,.08)}
+.chip:active{background:rgba(120,170,255,.2)}
 .stall{display:flex;align-items:center;gap:6px;padding:4px 7px 8px;flex-wrap:wrap}
 .stall-tx{font-size:11.5px;color:#e0a75a;line-height:1.7;flex:1;min-width:140px}
 .stall-tx b{font-weight:600;color:#f8c87c}
@@ -539,7 +542,11 @@ export const ROOM_HTML = `<!doctype html>
     var lanes=s.lanes||[];
     if(!lanes.length) return '<div class="rail-empty"><span class="dash"></span><span>مفيش مسارات لسه</span><span class="dash"></span></div>';
     return lanes.map(function(L){
-      var k=laneState(L), txt=L.now||'مفيش تحديث';
+      var arts=(L.artifacts||[]);
+      var k=laneState(L), txt=L.now||'';
+      // مسار شغال ومفيش معاه حاجة تتفتح: ما يدّعيش تقدّم، يقول الحقيقة في سطر هادي.
+      if(!txt && k==='work') txt='شغال، ومفيش حاجة تتفتح لسه';
+      if(!txt) txt='مفيش تحديث';
       var rep=(L.status==='خلص')?'<span class="rep">تقرير</span>':'';
       // المسار اللي بيقول شغال ومابقاش يبعت حاجة بيتكتب عليه ساكت،
       // عشان سطر الملخص فوق ما يقولش حاجة والكارت تحته يقول عكسها.
@@ -547,7 +554,10 @@ export const ROOM_HTML = `<!doctype html>
       return '<div class="lrow '+k+'" role="button" tabindex="0" data-open="'+esc(L.name)+'" aria-label="'+esc(L.name+'، '+L.status+'، '+txt+'، '+(rep?'تقرير مكتوب بدون ملف':''))+'">'+
         '<span class="ld"></span><span class="ln">'+esc(L.name)+rep+chip+'</span>'+
         '<span class="lw">'+esc(txt)+'</span>'+
-        '<span class="la">'+(L.now?ago(L.updated_at):'')+'</span></div>';
+        '<span class="la">'+(L.now?ago(L.updated_at):'')+'</span></div>'+
+        (arts.length?'<div class="chips">'+arts.map(function(a){
+          return '<a class="chip" href="'+esc(a.url)+'" target="_blank" rel="noopener noreferrer">'+esc(a.label)+'</a>';
+        }).join('')+'</div>':'');
     }).join('');
   }
 
