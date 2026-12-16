@@ -39,7 +39,9 @@ export function isQuestion(text) {
 // برضه لازم تطلع رد حقيقي من واحد على الأقل.
 export function roundTurns(text, bots) {
   const n = Math.max(1, Number(bots) || 1);
-  return isQuestion(text) ? Math.min(MAX_TURNS, n + 1) : Math.min(MAX_TURNS, n);
+  // كلام عادي: اتنين بالكتير. السؤال بياخد واحد زيادة. الباقي بيمرّ بصمت
+  // من غير نداء موديل، عشان الجولة ما تتحولش لطابور.
+  return isQuestion(text) ? Math.min(MAX_TURNS, n + 1) : Math.min(2, n);
 } // رسائل البوتات في كل جولة بعد رسالة بشرية
 
 export const DEFAULT_TOPIC = 'فيلم «ماذا لو كنت سونغ جين وو؟» — أنيميشن Blender حوالي ١٥ دقيقة';

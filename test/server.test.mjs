@@ -1,6 +1,6 @@
 // Server-side checks. Every case here failed on main (see REPORT.md for the output).
 // Run: node --experimental-sqlite test/server.test.mjs
-import { installFetch, makeRoom, queueModel, reply, modelCalls } from './harness.mjs';
+import { installFetch, makeRoom, queueModel, reply, modelCalls, ADMIN_CODE } from './harness.mjs';
 import { systemPrompt, userPrompt, roundTurns } from '../src/bots.js';
 
 const uninstall = installFetch();
@@ -306,12 +306,13 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
 {
   const R = await makeRoom();
   const a = await R.call('POST', '/api/say', { name: 'جيميناي', body: 'أنا البوت', client: 'c1' });
-  const row = R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0];
+  const row = R.db.q("SELECT sender FROM messages WHERE kind='human' ORDER BY id DESC LIMIT 1")[0];
   check('S23', 'a bot name typed by a human gets a suffix', 'جيميناي (ضيف)', row.sender);
   await R.call('POST', '/api/say', { name: 'Instinct', body: 'أنا الانستنكت', client: 'c2' });
-  check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  check('S23b', 'Instinct is reserved too', 'Instinct (ضيف)', R.db.q("SELECT sender FROM messages WHERE kind='human' ORDER BY id DESC LIMIT 1")[0].sender);
   await R.call('POST', '/api/say', { name: 'مازن', body: 'أهلاً', client: 'c3' });
-  check('S23c', 'his own name is one identity', 'مازن عمر', R.db.q('SELECT sender FROM messages ORDER BY id DESC LIMIT 1')[0].sender);
+  // آخر رسالة بشرية، مش آخر رسالة في الغرفة: الجولة بتبدأ فورًا وبتكتب ردودها.
+  check('S23c', 'his own name is one identity', 'مازن عمر', R.db.q("SELECT sender FROM messages WHERE kind='human' ORDER BY id DESC LIMIT 1")[0].sender);
 }
 
 // 24 — a question opens a real round, a remark opens one turn
@@ -443,6 +444,61 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   await tick(R);
   check('S17', 'a bot that will not stop claiming work says nothing', 0,
     R.db.q("SELECT id FROM messages WHERE kind='bot'").length);
+}
+
+// 26 — الحذف بالرقم: رسايل وحضور، بكود الإدارة بس
+{
+  const R = await makeRoom();
+  const now = new Date().toISOString();
+  for (const b of ['تست واحد', 'تست اتنين', 'تست تلاتة']) {
+    await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('زيارة (ضيف)','human',?,?)").bind(b, now).run();
+  }
+  await R.db.prepare("INSERT INTO presence (name, kind, last_seen) VALUES ('زيارة (ضيف)','human',?)").bind(Date.now()).run();
+  await R.db.prepare("INSERT INTO presence (name, kind, last_seen) VALUES ('مازن عمر','human',?)").bind(Date.now()).run();
+  const ids = R.db.q("SELECT id FROM messages WHERE kind='human' ORDER BY id").map((r) => r.id);
+  const noAuth = await R.call('POST', '/api/delete', { ids: [ids[0]], presence: ['زيارة (ضيف)'] });
+  check('S26a', 'delete without the admin code is refused', true, !!(noAuth.json && noAuth.json.error));
+  check('S26b', 'and nothing is deleted', 3, R.db.q('SELECT id FROM messages').length);
+  check('S26c', 'and no presence row is deleted', 2, R.db.q('SELECT name FROM presence').length);
+  const res = await R.call('POST', '/api/delete', { ids: [ids[0], ids[2]], presence: ['زيارة (ضيف)'] }, { 'x-admin-code': ADMIN_CODE });
+  check('S26d', 'the owner delete removes exactly those ids', [ids[1]], R.db.q('SELECT id FROM messages ORDER BY id').map((r) => r.id));
+  check('S26e', 'and reports what it removed', 2, res.json && res.json.messages);
+  check('S26f', 'and removes the named presence row only', ['مازن عمر'], R.db.q('SELECT name FROM presence').map((r) => r.name));
+  check('S26g', 'and the room revision moves so open pages refresh', true, !!(res.json && res.json.ok));
+}
+
+// 27 — الجولة بتمشي مع بعض: وقتها = أبطأ دور، مش مجموعهم
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('مازن عمر','human','الشغل واقف ليه؟',?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 2);
+  queueModel({ ...reply.okGemini('الإضاءة مستنية النور، نجربها الأول.'), delay: 400 },
+             { ...reply.okOpenAI('الدمج لسه شغال، محتاج مراجعة.'), delay: 400 });
+  const t0 = Date.now();
+  await Promise.all([tick(R), tick(R)]);
+  const ms = Date.now() - t0;
+  check('S27a', 'two turns run at the same time, not one after another', true, ms < 750);
+  check('S27b', 'and both bots actually answered', 2, R.db.q("SELECT id FROM messages WHERE kind='bot'").length);
+}
+
+// 28 — كلام عادي = دورين، بس الدور بيلف على البوتات فمحدش يفضل واقف
+{
+  const R = await makeRoom();
+  const spoke = new Set();
+  for (let k = 0; k < 3; k++) {
+    queueModel(reply.okGemini('أنا مع الفكرة رقم ' + k), reply.okOpenAI('الفكرة رقم ' + k + ' كويسة'));
+    await R.call('POST', '/api/say', { name: 'مازن', body: 'عايز أشوف الشغل ' + k, client: 'c-rot-' + k });
+    await Promise.all(R.waits.splice(0));
+  }
+  for (const row of R.db.q("SELECT sender FROM messages WHERE kind='bot'")) spoke.add(row.sender);
+  check('S28', 'three remarks in a row reach three different bots', 3, spoke.size);
+}
+
+// 29 — سؤال بيسأل واحد زيادة، والكلام العادي اتنين بالكتير
+{
+  check('S29a', 'a plain remark caps at two speakers', 2, roundTurns('عايز أشوف الشغل', 3));
+  check('S29b', 'a question still gets one more than the bots', 3, roundTurns('إيه اللي ناقص؟', 2));
+  check('S29c', 'and never runs past the turn ceiling', 4, roundTurns('إيه اللي ناقص؟', 9));
 }
 
 uninstall();

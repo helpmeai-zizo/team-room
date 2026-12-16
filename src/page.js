@@ -775,16 +775,33 @@ export const ROOM_HTML = `<!doctype html>
     });
   }
 
+  // الأدوار بتمشي مع بعض مش واحد ورا التاني: الغرفة بتتكلم زي ناس قاعدة مع بعض،
+  // مش زي اتصال بطيء. كل سلسلة بتاخد دور لوحدها، والسيرفر هو اللي بيمنع التكرار.
   function tick(){
-    st.busy = true; st.busyAt = Date.now(); var n = 0;
-    function step(){
-      if(st.pending<=0 || n>=8){ st.busy=false; return; }
-      n++;
-      fetch('/api/tick',{method:'POST',headers:hdr()}).then(function(r){ return r.json(); }).then(function(j){
-        return load().then(function(){ if(j.idle||j.error){ st.busy=false; return; } setTimeout(step, 2600); });
-      }).catch(function(){ st.busy=false; });
+    if(st.busy && Date.now()-st.busyAt < 20000) return;
+    st.busy = true; st.busyAt = Date.now();
+    var myId = (st.tickSeq = (st.tickSeq||0)+1);
+    var lanes = Math.max(1, Math.min(3, Number(st.data&&st.data.maxBots)||2));
+    function chain(){
+      var hops = 0;
+      function next(){
+        if(hops >= 4) return Promise.resolve();
+        hops++;
+        // سقف لكل طلب: الطلب المعلّق ما يقفلش الغرفة لو التاب نام أو الشبكة اتقطعت.
+        var ctl = null;
+        try{ ctl = new AbortController(); }catch(e){}
+        var t = setTimeout(function(){ try{ ctl && ctl.abort(); }catch(e){} }, 25000);
+        return fetch('/api/tick',{method:'POST',headers:hdr(),signal:ctl?ctl.signal:undefined}).then(function(r){ return r.json(); }).then(function(j){
+          clearTimeout(t);
+          if(!j || j.idle || j.error) return null;
+          return next();
+        }).catch(function(){ clearTimeout(t); return null; });
+      }
+      return next();
     }
-    step();
+    var all = [];
+    for(var i=0;i<lanes;i++) all.push(chain());
+    Promise.all(all).then(function(){ return load(); }).then(function(){ if(st.tickSeq===myId) st.busy=false; }).catch(function(){ if(st.tickSeq===myId) st.busy=false; });
   }
 
   function say(body){

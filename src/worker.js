@@ -40,6 +40,7 @@ async function ensureSchema(env) {
   ]);
   try { await env.DB.prepare('ALTER TABLE lanes ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN refunds INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN start_no INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
   schemaReady = true;
 }
@@ -364,8 +365,12 @@ async function say(env, request) {
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
   const botCount = (await getBots(env)).filter((b) => b.enabled).length;
   const turns = roundTurns(text, botCount);
-  await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
-    .bind(turns, new Date().toISOString())
+  // بداية الدور بيلف مع كل جولة: الجولة اللي بعدها بتبدأ من البوت اللي بعديه،
+  // فلو الجولة دورين بس، البوت التالت مش بيقعد واقف على طول.
+  const start = (parseInt(await getSetting(env, 'round_start'), 10) || 0) % Math.max(1, botCount);
+  await setSetting(env, 'round_start', String((start + turns) % Math.max(1, botCount)));
+  await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, start_no, created_at) VALUES (?, 0, 1, ?, ?)')
+    .bind(turns, start, new Date().toISOString())
     .run();
   return out;
 }
@@ -457,14 +462,14 @@ async function clearProviderStalled(env, bot) {
 // وواحد بس بيكسب كل رقم دور — التاني بيقرا تاني ويكسب اللي بعده.
 async function claimTurn(env, roundId) {
   for (let i = 0; i < 4; i++) {
-    const cur = await env.DB.prepare('SELECT turns_left, turn_no FROM rounds WHERE id = ? AND active = 1').bind(roundId).first();
+    const cur = await env.DB.prepare('SELECT turns_left, turn_no, start_no FROM rounds WHERE id = ? AND active = 1').bind(roundId).first();
     if (!cur || cur.turns_left <= 0) return null;
     const upd = await env.DB.prepare(
       'UPDATE rounds SET turns_left = turns_left - 1, turn_no = turn_no + 1 WHERE id = ? AND active = 1 AND turns_left > 0 AND turn_no = ?'
     )
       .bind(roundId, cur.turn_no)
       .run();
-    if (upd.meta.changes) return { turns_left: cur.turns_left - 1, turn_no: cur.turn_no + 1 };
+    if (upd.meta.changes) return { turns_left: cur.turns_left - 1, turn_no: cur.turn_no + 1, start_no: cur.start_no || 0 };
   }
   return null;
 }
@@ -514,7 +519,9 @@ async function stepRound(env) {
     await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ?').bind(round.id).run();
     return { idle: true, noroster: true };
   }
-  let bot = roster[(claim.turn_no - 1) % roster.length];
+  // مين يتكلم: الدور بيلف على البوتات مع كل جولة جديدة (رقم الجولة بيزيد كل رسالة)،
+  // عشان لما الجولة تبقى دورين بس محدش يفضل واقف على طول.
+  let bot = roster[(claim.start_no + claim.turn_no - 1) % roster.length];
   const wanted = (await getSetting(env, 'next_bot')) || '';
   if (wanted) {
     const w = roster.find((b) => b.name === wanted);
@@ -663,17 +670,19 @@ async function stepRound(env) {
 }
 
 // تشغيل الجولة كاملة في الخلفية (بحد زمني) عشان الغرفة تكمل لو القائد قفل الصفحة.
-// فاصل صغير بين رد ورد عشان المفاتيح المجانية ما تتضربش ورا بعضها.
-const GAP_MS = 2500;
-
 async function runRound(env, budgetMs) {
+  // الأدوار بتمشي مع بعض: الجولة بتاخد وقت أبطأ بوت واحد، مش مجموع البوتات.
   const deadline = Date.now() + budgetMs;
-  for (let i = 0; i < MAX_TURNS + 2; i++) {
-    if (Date.now() > deadline) break;
-    if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
-    const res = await stepRound(env);
-    if (!res.ran) break;
+  async function lane() {
+    for (let i = 0; i < MAX_TURNS + 2; i++) {
+      if (Date.now() > deadline) return;
+      const res = await stepRound(env);
+      if (!res.ran) return;
+    }
   }
+  const lanes = [];
+  for (let i = 0; i < Math.min(3, MAX_TURNS); i++) lanes.push(lane());
+  await Promise.all(lanes);
 }
 
 async function addTask(env, request) {
@@ -878,6 +887,27 @@ async function reseed(env) {
   return { ok: true, contextFrom: id };
 }
 
+// حذف بالرقم: الرسايل والحضور. أدوات صاحب الغرفة، بكود الإدارة، وبس.
+async function deleteByIds(env, request) {
+  const given = String(request.headers.get('x-admin-code') || '').trim();
+  const expected = String(env.ADMIN_CODE || '').trim();
+  if (!expected || given !== expected) return { error: 'admin', message: 'الحذف محتاج كود الإدارة' };
+  const body = await request.json().catch(() => ({}));
+  const ids = (Array.isArray(body.ids) ? body.ids : []).map((n) => parseInt(n, 10)).filter((n) => n > 0).slice(0, 200);
+  const names = (Array.isArray(body.presence) ? body.presence : []).map((n) => String(n || '').slice(0, 40)).filter(Boolean).slice(0, 50);
+  let messages = 0, presence = 0;
+  if (ids.length) {
+    const r = await env.DB.prepare('DELETE FROM messages WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).run();
+    messages = (r.meta && r.meta.changes) || 0;
+  }
+  if (names.length) {
+    const r = await env.DB.prepare('DELETE FROM presence WHERE name IN (' + names.map(() => '?').join(',') + ')').bind(...names).run();
+    presence = (r.meta && r.meta.changes) || 0;
+  }
+  await bumpRev(env);
+  return { ok: true, messages, presence };
+}
+
 async function clearRoom(env, request) {
   const body = await request.json().catch(() => ({}));
   const out = {};
@@ -930,7 +960,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion', '/api/delete'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -959,6 +989,7 @@ export default {
       if (request.method === 'POST' && p === '/api/reseed') return json(await reseed(env));
       if (request.method === 'POST' && p === '/api/topic') return json(await setTopic(env, request));
       if (request.method === 'POST' && p === '/api/suggestion') return json(await dismissSuggestion(env, request));
+      if (request.method === 'POST' && p === '/api/delete') return json(await deleteByIds(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));
