@@ -316,9 +316,11 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
 
 // 24 — a question opens a real round, a remark opens one turn
 {
-  check('S24', 'a question opens a round long enough for both bots', 3, roundTurns('إيه رأيكم في إضاءة الفصل؟'));
-  check('S24b', 'a plain remark opens a single turn', 1, roundTurns('تمام، شكرًا'));
-  check('S24b2', 'a question without a question mark still counts', 3, roundTurns('قولي رأيك في الإضاءة'));
+  check('S24', 'a question opens a round long enough for both bots', 3, roundTurns('إيه رأيكم في إضاءة الفصل؟', 2));
+  check('S24b', 'a plain remark still gives every bot a turn', 2, roundTurns('تمام، شكرًا', 2));
+  check('S24b2', 'a question without a question mark still counts', 3, roundTurns('قولي رأيك في الإضاءة', 2));
+  check('S24b3', 'one bot means one turn, not zero', 1, roundTurns('تمام', 1));
+  check('S24b4', 'the round never exceeds the turn cap', 4, roundTurns('إيه رأيك؟', 6));
 }
 
 // 24c — an unnamed question to the room is answered, not passed
@@ -331,6 +333,18 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const bots = R.db.q("SELECT sender, body FROM messages WHERE kind='bot'");
   check('S24c', 'the first bot answers an unnamed question', 1, bots.length);
   check('S24d', 'and does not pass', false, R.db.q("SELECT body FROM messages WHERE kind='system'").some((m) => m.body.includes('مرّر الدور')));
+}
+
+// 24h — رسالة عادية من غير اسم لازم تطلع رد حقيقي
+{
+  const R = await makeRoom();
+  await R.db.prepare("INSERT INTO messages (sender, kind, body, created_at) VALUES ('مازن عمر','human','اهلا',?)").bind(new Date().toISOString()).run();
+  await seedRound(R, 2);
+  queueModel(reply.okGemini('PASS'), reply.okGemini('أهلاً يا مازن، الإضاءة مستنية النور الدافي.'));
+  await tick(R);
+  const bots = R.db.q("SELECT body FROM messages WHERE kind='bot'");
+  check('S24h', 'an unaddressed message still draws a real reply', 1, bots.length);
+  check('S24h2', 'and it is a sentence, not a pass', true, bots.length > 0 && bots[0].body.includes('الإضاءة'));
 }
 
 // 24e — the prompt says how to disagree, and who is talking

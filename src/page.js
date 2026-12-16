@@ -473,7 +473,10 @@ export const ROOM_HTML = `<!doctype html>
     // مين كمان شغال: أسماء مش عدّاد. الرقم اللي مش متأكدين منه أسوأ من سكوت.
     var others=work.slice(1,3).map(function(L){ return L.name; });
     var more=work.length>3?' وغيرهم':'';
-    return top.name+(txt?' · '+txt:'')+(others.length?' · ومعاهم '+others.join(' و')+more:'');
+    if(others.length) return top.name+(txt?' · '+txt:'')+' · ومعاهم '+others.join(' و')+more;
+    // مفيش مسار تاني شغال: لازم يفضل باين إن في أكتر من واحد في الغرفة.
+    var crew=(s.roster||[]).filter(function(b){ return b.enabled!==0; }).length;
+    return top.name+(txt?' · '+txt:'')+(crew?' · '+ar(crew)+' بوت في الغرفة':'');
   }
 
   function renderTopic(s){

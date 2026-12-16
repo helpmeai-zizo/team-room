@@ -362,7 +362,8 @@ async function say(env, request) {
   // جولة جديدة: البوتات ترد بعد كل رسالة بشرية. اللي اتسمى بالاسم بيرد الأول.
   await setSetting(env, 'next_bot', await namedBot(env, text));
   await env.DB.prepare('UPDATE rounds SET active = 0 WHERE active = 1').run();
-  const turns = roundTurns(text);
+  const botCount = (await getBots(env)).filter((b) => b.enabled).length;
+  const turns = roundTurns(text, botCount);
   await env.DB.prepare('INSERT INTO rounds (turns_left, turn_no, active, created_at) VALUES (?, 0, 1, ?)')
     .bind(turns, new Date().toISOString())
     .run();
@@ -559,11 +560,12 @@ async function stepRound(env) {
   const isMazen = /^مازن|^mazen/i.test(speaker);
   const question = lastHuman ? isQuestion(lastHuman.body) : false;
   // سؤال موجّه للغرفة: أول بوت في الجولة لازم يرد عليه، من غير ما حد يسميه.
-  const mustSpeak = mentioned || streak >= 2 || (question && claim.turn_no === 1);
+  // أول دور في أي جولة لازم يتكلم: الغرفة ما تسكتش على رسالة من غير رد.
+  const mustSpeak = mentioned || streak >= 2 || claim.turn_no === 1;
   let directive = '';
   if (mentioned) directive = 'مازن ناداك بالاسم في آخر رسالة. لازم ترد عليه دلوقتي بجملة مفيدة. ممنوع تكتب PASS.';
   else if (streak >= 2) directive = 'أنت ساكت من ' + streak + ' أدوار ورا بعض. لازم تتكلم دلوقتي عن: ' + topic + '. جملة أو جملتين. ممنوع تكتب PASS.';
-  else if (question && claim.turn_no === 1) directive = 'آخر رسالة سؤال موجّه للغرفة. رد عليه انت دلوقتي بإجابة مباشرة في جملة أو جملتين. ممنوع PASS وممنوع بلاغ حالة.';
+  else if (claim.turn_no === 1) directive = 'آخر رسالة من غير ما حد يتسمى. لازم ترد عليها انت دلوقتي بجملة مفيدة واحدة على الأقل. ممنوع PASS.';
 
   let reply = '';
   let parsed = { body: '', tasks: [], dones: [] };
