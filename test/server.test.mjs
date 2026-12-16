@@ -574,6 +574,10 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S34f', 'and only then does its progress line stand', 'S5 مقفول والجاي S62', d1.now);
   const bad = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'x', url: 'javascript:alert(1)' });
   check('S34g', 'a link that is not http is refused', true, !!(bad.json && bad.json.error));
+  const two = await R.call('POST', '/api/artifact', { lane: 'الصوت', label: 'ملف المكساج', url: 'https://example.com/mix.wav' });
+  const sheet = await R.state();
+  check('S34h', 'the settings sheet can see what is still proposed', true, (sheet.artifacts || []).some((a) => a.id === two.json.id && a.status === 'proposed'));
+  check('S34i', 'while the lane itself still shows nothing', 0, ((sheet.lanes || []).find((l) => l.name === 'الصوت') || {}).artifacts.length || 0);
 }
 
 // 35 — اللي بيتفرّج بس ما يقعدش في قايمة الموجودين

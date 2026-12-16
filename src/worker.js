@@ -255,7 +255,7 @@ const HISTORY_LIMIT = 120;
 async function getState(env, url) {
   // before=<id> بيجيب اللي قبله، عشان الصفحة تقدر تنزّل أقدم من آخر ١٢٠ رسالة.
   const before = parseInt(url.searchParams.get('before') || '', 10);
-  const [msgs, tasks, pres, round, keys, lanes, steps, arts, roster] = await Promise.all([
+  const [msgs, tasks, pres, round, keys, lanes, steps, arts, artsAll, roster] = await Promise.all([
     before > 0
       ? env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages WHERE id < ? ORDER BY id DESC LIMIT ?').bind(before, HISTORY_LIMIT).all()
       : env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT ?').bind(HISTORY_LIMIT).all(),
@@ -266,6 +266,7 @@ async function getState(env, url) {
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
     env.DB.prepare("SELECT id, lane, label, url FROM artifacts WHERE status = 'confirmed' ORDER BY id DESC").all(),
+    env.DB.prepare('SELECT id, lane, label, url, status FROM artifacts ORDER BY id DESC LIMIT 40').all(),
     getBots(env),
   ]);
   const oldestId = msgs.results.length ? msgs.results[msgs.results.length - 1].id : 0;
@@ -294,6 +295,7 @@ async function getState(env, url) {
     paused: await isPaused(env),
     // المسار بيتكلم بس لما يبقى معاه حاجة تتفتح. من غير حاجة، ما يقولش «شغال»
     // ولا يحكي تقدّم: الغرفة ما ينفعش توصف شغل مفيش حاجة توريه.
+    artifacts: artsAll.results,
     lanes: lanes.results
       .filter((l) => !roster.some((b) => b.name === l.name))
       .map((l) => {

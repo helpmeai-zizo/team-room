@@ -398,6 +398,16 @@ export const ROOM_HTML = `<!doctype html>
       <button class="btn primary sm" id="botAdd">أضف</button>
     </div>
     <div class="sep"></div>
+    <div class="sect">حاجة تتفتح لكل مسار</div>
+    <div class="sub">رابط حقيقي بس. ما بيظهرش لحد ما تفتحه وتوافق عليه.</div>
+    <div class="row">
+      <select id="artLane"></select>
+      <input id="artLabel" maxlength="60" placeholder="اسم الحاجة">
+      <input id="artUrl" maxlength="500" placeholder="https://...">
+      <button class="btn primary sm" id="artAdd">أضف</button>
+    </div>
+    <div id="artList"></div>
+    <div class="sep"></div>
     <div class="sect">المزوّدين والمفاتيح</div>
     <div class="row"><input id="adminCode" type="password" placeholder="كود الإدارة — مطلوب لحفظ أي مفتاح" autocomplete="off"></div>
     <div class="sub" id="provCount"></div>
@@ -745,6 +755,20 @@ export const ROOM_HTML = `<!doctype html>
         '<button class="btn danger sm" data-remove="'+b.id+'">'+(confirming?'متأكد؟':'حذف')+'</button></div></div>';
     }).join('');
     $('botProvider').innerHTML=provs.map(function(p){ return '<option value="'+esc(p.slug)+'">'+esc(p.label)+(p.hasKey?'':' (مفتاح ناقص)')+'</option>'; }).join('');
+    var artLane=$('artLane'), laneNames=(s.lanes||[]).map(function(L){ return L.name; });
+    if(artLane && artLane.dataset.sig!==laneNames.join('|')){
+      artLane.dataset.sig=laneNames.join('|');
+      artLane.innerHTML=laneNames.map(function(n){ return '<option>'+esc(n)+'</option>'; }).join('');
+    }
+    var arts=s.artifacts||[];
+    if($('artList')) $('artList').innerHTML = arts.length ? arts.map(function(a){
+      var state=a.status==='confirmed'?'متفق عليه':'مقترح — افتحه الأول';
+      return '<div class="row" style="align-items:center">'+
+        '<a class="chip" href="'+esc(a.url)+'" target="_blank" rel="noopener noreferrer">'+esc(a.label)+'</a>'+
+        '<span class="sub" style="flex:1">'+esc(a.lane)+' · '+state+'</span>'+
+        (a.status==='confirmed'?'':'<button class="btn primary sm" data-art-ok="'+a.id+'">وافق</button>')+
+        '<button class="btn ghost sm" data-art-del="'+a.id+'">امسح</button></div>';
+    }).join('') : '<div class="sub">مفيش حاجة مضافة لسه.</div>';
     $('provList').innerHTML=provs.map(function(p){
       var ok=p.hasKey;
       return '<div class="card-row"><span class="who '+(ok?'on':'')+'">'+(ok?'✓':'–')+'</span>'+
@@ -897,6 +921,23 @@ export const ROOM_HTML = `<!doctype html>
     if(t.id==='pauseBtn') return post('/api/pause',{paused: !st.paused});
     if(t.id==='gearBtn'){ $('settingsSheet').classList.remove('hidden'); if(st.data) renderSettings(st.data); return; }
     if(t.id==='closeSettings'){ $('settingsSheet').classList.add('hidden'); return; }
+    if(t.dataset && (t.dataset.artOk || t.dataset.artDel)){
+      var body = t.dataset.artOk ? {id:Number(t.dataset.artOk), action:'confirm'} : {id:Number(t.dataset.artDel), action:'delete'};
+      fetch('/api/artifact/confirm',{method:'POST',headers:hdr(),body:JSON.stringify(body)}).then(function(){ return load(); });
+      return;
+    }
+    if(t.id==='artAdd'){
+      var lane=($('artLane')||{}).value, label=($('artLabel')||{}).value.trim(), url=($('artUrl')||{}).value.trim();
+      if(!label || !url){ note('اكتب اسم الحاجة والرابط'); return; }
+      fetch('/api/artifact',{method:'POST',headers:hdr(),body:JSON.stringify({lane:lane, label:label, url:url, by:st.name})})
+        .then(function(r){ return r.json(); }).then(function(j){
+          if(j && j.error){ note(j.error); return; }
+          $('artLabel').value=''; $('artUrl').value='';
+          note('اتضافت. افتحها ووافق عليها عشان تظهر');
+          return load();
+        });
+      return;
+    }
     if(t.id==='closeLane'){ st.lane=''; st.laneSig=''; $('laneSheet').classList.add('hidden'); return; }
     var op=t.closest('[data-open]'); if(op) return openLane(op.getAttribute('data-open'));
     if(PREVIEW) return;
