@@ -545,6 +545,15 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S32d', 'and its card says it is not answering', 'واقف', (R.db.q("SELECT status FROM lanes WHERE name='نيمو'")[0] || {}).status || 'none');
 }
 
+// 33 — البوتات بتتكلم لغة مازن، مش لغة شغل داخلية
+{
+  const sys = systemPrompt({ name: 'جروق' }, 'فيلم', '', { speaker: 'مازن عمر', isMazen: true, isQuestion: false });
+  check('S33', 'transliterated work jargon is forbidden', true, sys.includes('لانات'));
+  check('S33b', 'and the Arabic word is the one it should use', true, sys.includes('المشاهد') && sys.includes('اللقطات'));
+  check('S33c', 'internal shot codes are forbidden in what he reads', true, sys.includes('S62'));
+  check('S33d', 'a greeting is not allowed to pad the answer', true, sys.includes('«أهلاً»'));
+}
+
 uninstall();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
