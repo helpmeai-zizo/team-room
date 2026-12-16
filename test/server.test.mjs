@@ -554,6 +554,28 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S33d', 'a greeting is not allowed to pad the answer', true, sys.includes('«أهلاً»'));
 }
 
+// 34 — المسار ما بيوصفش شغل من غير حاجة تتفتح
+{
+  const R = await makeRoom();
+  await R.db.prepare("UPDATE lanes SET status='شغال', now='S5 مقفول والجاي S62', updated_at=? WHERE name='الدمج'").bind(Date.now()).run();
+  const bare = await R.state();
+  const dmj = (bare.lanes || []).find((l) => l.name === 'الدمج') || {};
+  check('S34', 'a lane working with nothing to open carries no progress line', '', dmj.now);
+  check('S34b', 'and it is flagged as needing proof', true, dmj.needsProof === true);
+  const made = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'لقطة الدمج', url: 'https://example.com/frame.png', by: 'مازن' });
+  const proposed = await R.state();
+  const p1 = (proposed.lanes || []).find((l) => l.name === 'الدمج') || {};
+  check('S34c', 'a proposed artifact is not shown until it is confirmed', 0, (p1.artifacts || []).length);
+  check('S34d', 'and the lane still cannot claim progress', '', p1.now);
+  await R.call('POST', '/api/artifact/confirm', { id: made.json.id });
+  const done = await R.state();
+  const d1 = (done.lanes || []).find((l) => l.name === 'الدمج') || {};
+  check('S34e', 'once confirmed the lane shows the thing he can open', 1, (d1.artifacts || []).length);
+  check('S34f', 'and only then does its progress line stand', 'S5 مقفول والجاي S62', d1.now);
+  const bad = await R.call('POST', '/api/artifact', { lane: 'الدمج', label: 'x', url: 'javascript:alert(1)' });
+  check('S34g', 'a link that is not http is refused', true, !!(bad.json && bad.json.error));
+}
+
 uninstall();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

@@ -34,6 +34,7 @@ async function ensureSchema(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS lanes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'مستني', now TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)"),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)'),
     env.DB.prepare('CREATE TABLE IF NOT EXISTS dedupe (k TEXT PRIMARY KEY, msg_id INTEGER NOT NULL, created_at TEXT NOT NULL)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS artifacts (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, label TEXT NOT NULL, url TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'proposed', added_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, confirmed_at TEXT NOT NULL DEFAULT '')"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL, bot TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS bots (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS providers (id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, label TEXT NOT NULL, base_url TEXT NOT NULL, style TEXT NOT NULL DEFAULT 'openai', signup TEXT NOT NULL DEFAULT '')"),
@@ -254,7 +255,7 @@ const HISTORY_LIMIT = 120;
 async function getState(env, url) {
   // before=<id> بيجيب اللي قبله، عشان الصفحة تقدر تنزّل أقدم من آخر ١٢٠ رسالة.
   const before = parseInt(url.searchParams.get('before') || '', 10);
-  const [msgs, tasks, pres, round, keys, lanes, steps, roster] = await Promise.all([
+  const [msgs, tasks, pres, round, keys, lanes, steps, arts, roster] = await Promise.all([
     before > 0
       ? env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages WHERE id < ? ORDER BY id DESC LIMIT ?').bind(before, HISTORY_LIMIT).all()
       : env.DB.prepare('SELECT id, sender, kind, body, created_at FROM messages ORDER BY id DESC LIMIT ?').bind(HISTORY_LIMIT).all(),
@@ -264,6 +265,7 @@ async function getState(env, url) {
     getKeys(env),
     env.DB.prepare('SELECT name, status, now, updated_at, stopped FROM lanes ORDER BY id').all(),
     env.DB.prepare('SELECT id, lane, body, created_at FROM steps ORDER BY id DESC LIMIT 60').all(),
+    env.DB.prepare("SELECT id, lane, label, url FROM artifacts WHERE status = 'confirmed' ORDER BY id DESC").all(),
     getBots(env),
   ]);
   const oldestId = msgs.results.length ? msgs.results[msgs.results.length - 1].id : 0;
@@ -285,13 +287,17 @@ async function getState(env, url) {
     // الرد اللي لسه بيتكتب جزء من الشغل الجاري، مش صفر.
     pending: round ? round.turns_left + (round.inflight || 0) : 0,
     paused: await isPaused(env),
-    // مسار بيقول «شغال» ومابقاش يبعت حاجة بيتقرأ ساكت، وبيسيب سطر التقديم بتاعه:
-    // الغرفة ما تنفعش تفضل بتقول شغل شغال من يومين.
+    // المسار بيتكلم بس لما يبقى معاه حاجة تتفتح. من غير حاجة، ما يقولش «شغال»
+    // ولا يحكي تقدّم: الغرفة ما ينفعش توصف شغل مفيش حاجة توريه.
     lanes: lanes.results
       .filter((l) => !roster.some((b) => b.name === l.name))
       .map((l) => {
         const stale = l.status === 'شغال' && now - (Number(l.updated_at) || 0) > LANE_STALE_MS;
-        return stale ? { ...l, status: 'ساكت', now: '', stale: true } : l;
+        const mine = arts.results.filter((a) => a.lane === l.name).slice(0, 3);
+        const proof = mine.length > 0;
+        const status = stale ? 'ساكت' : l.status;
+        const working = status === 'شغال';
+        return { ...l, status, now: (stale || (working && !proof)) ? '' : l.now, artifacts: mine, needsProof: working && !proof };
       }),
     topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
     steps: steps.results,
@@ -948,6 +954,43 @@ async function deleteByIds(env, request) {
   return { ok: true, messages, presence };
 }
 
+// حاجة تتفتح: رابط حقيقي على مسار. ما بتظهرش لحد ما حد يفتحها ويأكدها،
+// عشان ما يبقاش فيه شيب بيوعد بحاجة مش موجودة.
+function cleanUrl(raw) {
+  const u = String(raw || '').trim().slice(0, 500);
+  if (!/^https?:\/\//i.test(u)) return '';
+  try { new URL(u); } catch (e) { return ''; }
+  return u;
+}
+
+async function addArtifact(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const lane = String(body.lane || '').trim().slice(0, 40);
+  const label = String(body.label || '').trim().slice(0, 60);
+  const url = cleanUrl(body.url);
+  const by = cleanName(body.by) || '';
+  if (!lane || !label || !url) return { error: 'محتاج مسار واسم ورابط http' };
+  const row = await env.DB.prepare("INSERT INTO artifacts (lane, label, url, status, added_by, created_at) VALUES (?, ?, ?, 'proposed', ?, ?)")
+    .bind(lane, label, url, by, new Date().toISOString())
+    .run();
+  await bumpRev(env);
+  return { ok: true, id: row.meta.last_row_id, status: 'proposed' };
+}
+
+async function confirmArtifact(env, request) {
+  const body = await request.json().catch(() => ({}));
+  const id = parseInt(body.id, 10);
+  if (!id) return { error: 'محتاج رقم الحاجة' };
+  const act = String(body.action || 'confirm');
+  if (act === 'delete') {
+    await env.DB.prepare('DELETE FROM artifacts WHERE id = ?').bind(id).run();
+  } else {
+    await env.DB.prepare("UPDATE artifacts SET status = 'confirmed', confirmed_at = ? WHERE id = ?").bind(new Date().toISOString(), id).run();
+  }
+  await bumpRev(env);
+  return { ok: true, id, action: act };
+}
+
 async function clearRoom(env, request) {
   const body = await request.json().catch(() => ({}));
   const out = {};
@@ -1000,7 +1043,7 @@ export default {
         const keys = await getKeys(env);
         return json({ ok: true, gemini: !!keys.gemini, groq: !!keys.groq, bots: BOTS.map((b) => b.name) });
       }
-      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion', '/api/delete'];
+      const guarded = ['/api/state', '/api/join', '/api/say', '/api/tick', '/api/task', '/api/task/status', '/api/pause', '/api/_clear', '/api/lane', '/api/assign', '/api/bots', '/api/providers', '/api/reseed', '/api/topic', '/api/suggestion', '/api/delete', '/api/artifact', '/api/artifact/confirm'];
       if (guarded.includes(p) && !codeOk(env, request)) {
         return json({ error: 'code', message: 'كود الغرفة مطلوب أو غلط' }, 401);
       }
@@ -1030,6 +1073,8 @@ export default {
       if (request.method === 'POST' && p === '/api/topic') return json(await setTopic(env, request));
       if (request.method === 'POST' && p === '/api/suggestion') return json(await dismissSuggestion(env, request));
       if (request.method === 'POST' && p === '/api/delete') return json(await deleteByIds(env, request));
+      if (request.method === 'POST' && p === '/api/artifact') return json(await addArtifact(env, request));
+      if (request.method === 'POST' && p === '/api/artifact/confirm') return json(await confirmArtifact(env, request));
       if (request.method === 'POST' && p === '/api/task') return json(await addTask(env, request));
       if (request.method === 'POST' && p === '/api/task/status') return json(await setTaskStatus(env, request));
       if (request.method === 'POST' && p === '/api/admin/keys') return json(await setKeys(env, request));
