@@ -42,6 +42,7 @@ async function ensureSchema(env) {
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN refunds INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN start_no INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
   try { await env.DB.prepare('ALTER TABLE rounds ADD COLUMN inflight INTEGER NOT NULL DEFAULT 0').run(); } catch (e) {}
+  try { await env.DB.prepare("ALTER TABLE rounds ADD COLUMN last_bot TEXT NOT NULL DEFAULT ''").run(); } catch (e) {}
   if (!(await getSetting(env, 'seeded_v1'))) await seedRoom(env);
   schemaReady = true;
 }
@@ -529,10 +530,18 @@ async function stepRound(env) {
     // مفيش أدوار فاضلة: الجولة بتقفل بس لما اللي شغال يخلص، عشان العدّاد ما ينزلش
     // لصفر ورد لسه بيتكتب. ولو الجولة عدّت ٣ دقايق ولسه فيه دور معلّق، يبقى الطلب
     // مات في النص: بنقفلها بدل ما الغرفة تفضل تقول «بيكتب» للأبد.
-    const row = await env.DB.prepare('SELECT created_at FROM rounds WHERE id = ?').bind(round.id).first();
+    const row = await env.DB.prepare('SELECT created_at, last_bot FROM rounds WHERE id = ?').bind(round.id).first();
     const old = !!(row && Date.now() - Date.parse(row.created_at) > 180000);
-    if (old) await env.DB.prepare('UPDATE rounds SET inflight = 0, active = 0 WHERE id = ?').bind(round.id).run();
-    else await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND inflight <= 0').bind(round.id).run();
+    if (old) {
+      await env.DB.prepare('UPDATE rounds SET inflight = 0, active = 0 WHERE id = ?').bind(round.id).run();
+      // البوت اللي طلب النموذج بتاعه مات في النص ما ينفعش يختفي في صمت:
+      // الغرفة بتقول إنه ما ردّش، زي ما بتقولها لما المزوّد يرفض.
+      const who = String((row && row.last_bot) || '').trim();
+      if (who) {
+        await setLane(env, who, { status: 'واقف', now: 'مش بيرد دلوقتي' });
+        await addMessage(env, 'النظام', 'system', '… ' + who + ' ما ردّش في الجولة دي');
+      }
+    } else await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND inflight <= 0').bind(round.id).run();
     return { idle: true, abandoned: old };
   }
   try {
@@ -558,6 +567,7 @@ async function runTurn(env, round, claim) {
     if (w) bot = w;
     await setSetting(env, 'next_bot', '');
   }
+  await env.DB.prepare('UPDATE rounds SET last_bot = ? WHERE id = ?').bind(bot.name, round.id).run();
   const providers = await getProviders(env);
   const provider = providers.find((p) => p.slug === bot.provider);
   if (!provider) {

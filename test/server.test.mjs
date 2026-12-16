@@ -534,12 +534,15 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
 {
   const R = await makeRoom();
   const old = new Date(Date.now() - 4 * 60 * 1000).toISOString();
-  await R.db.prepare("INSERT INTO rounds (turns_left, turn_no, active, inflight, created_at) VALUES (0, 1, 1, 1, ?)").bind(old).run();
+  await R.db.prepare("INSERT INTO rounds (turns_left, turn_no, active, inflight, last_bot, created_at) VALUES (0, 1, 1, 1, 'نيمو', ?)").bind(old).run();
   const before = await R.state();
   const res = await tick(R);
   const after = await R.state();
   check('S32', 'a turn whose request died is still counted while it is fresh', 1, before.pending);
   check('S32b', 'and an abandoned round is closed instead of hanging', [0, true], [after.pending, !!res.abandoned]);
+  const said = R.db.q("SELECT body FROM messages WHERE kind='system'").map((m) => m.body).join(' | ');
+  check('S32c', 'and the bot that died is named in the room, not silently dropped', true, said.includes('نيمو'));
+  check('S32d', 'and its card says it is not answering', 'واقف', (R.db.q("SELECT status FROM lanes WHERE name='نيمو'")[0] || {}).status || 'none');
 }
 
 uninstall();
