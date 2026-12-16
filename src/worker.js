@@ -527,9 +527,13 @@ async function stepRound(env) {
   const claim = await claimTurn(env, round.id);
   if (!claim) {
     // مفيش أدوار فاضلة: الجولة بتقفل بس لما اللي شغال يخلص، عشان العدّاد ما ينزلش
-    // لصفر ورد لسه بيتكتب.
-    await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND inflight <= 0').bind(round.id).run();
-    return { idle: true };
+    // لصفر ورد لسه بيتكتب. ولو الجولة عدّت ٣ دقايق ولسه فيه دور معلّق، يبقى الطلب
+    // مات في النص: بنقفلها بدل ما الغرفة تفضل تقول «بيكتب» للأبد.
+    const row = await env.DB.prepare('SELECT created_at FROM rounds WHERE id = ?').bind(round.id).first();
+    const old = !!(row && Date.now() - Date.parse(row.created_at) > 180000);
+    if (old) await env.DB.prepare('UPDATE rounds SET inflight = 0, active = 0 WHERE id = ?').bind(round.id).run();
+    else await env.DB.prepare('UPDATE rounds SET active = 0 WHERE id = ? AND inflight <= 0').bind(round.id).run();
+    return { idle: true, abandoned: old };
   }
   try {
     return await runTurn(env, round, claim);

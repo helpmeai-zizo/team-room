@@ -530,6 +530,18 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S31c', 'a lane that just moved is still working', 'شغال', sawt.status);
 }
 
+// 32 — جولة مات دورها في النص ما تفضلش معلّقة للأبد
+{
+  const R = await makeRoom();
+  const old = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+  await R.db.prepare("INSERT INTO rounds (turns_left, turn_no, active, inflight, created_at) VALUES (0, 1, 1, 1, ?)").bind(old).run();
+  const before = await R.state();
+  const res = await tick(R);
+  const after = await R.state();
+  check('S32', 'a turn whose request died is still counted while it is fresh', 1, before.pending);
+  check('S32b', 'and an abandoned round is closed instead of hanging', [0, true], [after.pending, !!res.abandoned]);
+}
+
 uninstall();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
