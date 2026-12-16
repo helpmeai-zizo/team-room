@@ -1031,7 +1031,7 @@ function isWorkLine(raw) {
   if (!t) return false;
   if (/^[\d:.,\/\-\s]+$/.test(t)) return false;            // 22:32 أو 12/5
   if (GREET_RE.test(t)) return false;                          // تحية في أول السطر
-  if (t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w.length > 1).length < 3) return false; // كلمة أو كلمتين
+  if (t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w.length > 1).length < 2) return false; // كلمة واحدة مش جملة
   return true;
 }
 
