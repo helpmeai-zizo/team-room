@@ -515,6 +515,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   R.env.PRIVATE_REQUIRED = '1';
   const st = await R.call('GET', '/api/privacy');
   check('P19', 'the deployment requirement wins over room settings', ['private', true], [(st.json || {}).mode, (st.json || {}).forced]);
+  check('P19d', 'and that is not the same signal as a refused prep deploy', false, (st.json || {}).prepRefused);
   const anon = await R.call('GET', '/api/state');
   check('P19b', 'and unauthenticated access is refused', 403, anon.status);
   const link = await R.call('POST', '/api/owner/claim-link', {}, { 'x-admin-code': ADMIN_CODE });
@@ -532,6 +533,7 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   const st = await R.call('GET', '/api/privacy');
   check('P20', 'a prep deploy after activation is refused by the room itself', 'private', (st.json || {}).mode);
   check('P20b', 'and it says why', true, (st.json || {}).forced === true);
+  check('P20d', 'and a refused prep deploy is distinguishable from outside', true, (st.json || {}).prepRefused === true);
   const anon = await R.call('GET', '/api/state');
   check('P20c', 'and nobody gets in without a session', 403, anon.status);
   delete R.env.PRIVATE_REQUIRED;

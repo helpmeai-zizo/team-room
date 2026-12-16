@@ -1081,7 +1081,9 @@ export default {
       }
       if (request.method === 'GET' && p === '/api/privacy') {
         const st = await privateState(env);
-        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid, activated: !!st.activated, forced: !!st.forced });
+        // prepRefused: الغرفة نفسها رفضت نشر تحضير بعد التفعيل. من غيره، نشر مقفول
+        // ونشر تحضير بعد التفعيل بيبانوا نفس الحاجة من برّه، فالتحقق بعد الرجوع ما بيثبتش حاجة.
+        return json({ mode: st.on ? 'private' : 'open', configured: st.configured, invalid: st.invalid, activated: !!st.activated, forced: !!st.forced, prepRefused: !!st.prepRefused });
       }
       // التفعيل نفسه: بكود الإدارة، وبيتسجل مرة واحدة للأبد.
       if (request.method === 'POST' && p === '/api/privacy/activate') {
