@@ -142,6 +142,9 @@ async function touch(env, name, kind) {
 }
 
 // رقم إصدار بيتزوّد مع أي تغيير، عشان الصفحة تعرف إن اللي عندها قديم من غير ما تسحب الغرفة كلها.
+// مسار من غير حركة للمدة دي بيتحسب ساكت، مش شغال.
+const LANE_STALE_MS = 45 * 60 * 1000;
+
 async function bumpRev(env) {
   await env.DB.prepare(
     "INSERT INTO settings (key, value) VALUES ('rev', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(settings.value AS INTEGER) + 1 AS TEXT)"
@@ -281,7 +284,14 @@ async function getState(env, url) {
     // الرد اللي لسه بيتكتب جزء من الشغل الجاري، مش صفر.
     pending: round ? round.turns_left + (round.inflight || 0) : 0,
     paused: await isPaused(env),
-    lanes: lanes.results.filter((l) => !roster.some((b) => b.name === l.name)),
+    // مسار بيقول «شغال» ومابقاش يبعت حاجة بيتقرأ ساكت، وبيسيب سطر التقديم بتاعه:
+    // الغرفة ما تنفعش تفضل بتقول شغل شغال من يومين.
+    lanes: lanes.results
+      .filter((l) => !roster.some((b) => b.name === l.name))
+      .map((l) => {
+        const stale = l.status === 'شغال' && now - (Number(l.updated_at) || 0) > LANE_STALE_MS;
+        return stale ? { ...l, status: 'ساكت', now: '', stale: true } : l;
+      }),
     topic: (await getSetting(env, 'topic')) || DEFAULT_TOPIC,
     steps: steps.results,
     suggestions: (await env.DB.prepare("SELECT id, lane, bot, text FROM suggestions WHERE status = 'open' ORDER BY id DESC LIMIT 12").all()).results,

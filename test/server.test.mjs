@@ -516,6 +516,20 @@ const say = (R, body, extra = {}) => R.call('POST', '/api/say', { name: 'Mazen',
   check('S30b', 'and the count clears when the reply lands', 0, after.pending);
 }
 
+// 31 — مسار سايب شغال من امبارح ما يتقرأش شغال
+{
+  const R = await makeRoom();
+  const old = Date.now() - 27 * 60 * 60 * 1000;
+  await R.db.prepare("UPDATE lanes SET status='شغال', now='S5 مقفول والجاي S62', updated_at=? WHERE name='الدمج'").bind(old).run();
+  await R.db.prepare("UPDATE lanes SET status='شغال', now='بسترندر دلوقتي', updated_at=? WHERE name='الصوت'").bind(Date.now()).run();
+  const st = await R.state();
+  const dmj = (st.lanes || []).find((l) => l.name === 'الدمج') || {};
+  const sawt = (st.lanes || []).find((l) => l.name === 'الصوت') || {};
+  check('S31', 'a lane silent for a day is not reported as working', 'ساكت', dmj.status);
+  check('S31b', 'and its old progress line is not repeated', '', dmj.now);
+  check('S31c', 'a lane that just moved is still working', 'شغال', sawt.status);
+}
+
 uninstall();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
