@@ -101,6 +101,8 @@ transition:background var(--d) var(--e)}
 .lrow.stop .ln{color:var(--tx2)}
 .lrow.stall .ld{background:var(--wn)}
 .lrow.stall .lw{color:#d9a45f}
+.lrow.idle .ld{background:var(--id)}
+.lrow.idle .lw{color:var(--tx3)}
 .rail-empty{display:flex;align-items:center;gap:8px;padding:9px 8px;font-size:12px;color:var(--tx3)}
 .rail-empty .dash{flex:1;height:1px;background:var(--line)}
 
@@ -458,6 +460,15 @@ export const ROOM_HTML = `<!doctype html>
     if(m<60) return ar(m)+' دقيقة'; var h=Math.floor(m/60);
     if(h<24) return ar(h)+(h===1?' ساعة':' ساعات'); return ar(Math.floor(h/24))+' يوم'; }
   function laneState(L){ var stale=(L.status==='شغال') && (Date.now()-L.updated_at > 45*60*1000); return stale?'stall':(CLS[L.status]||'wait'); }
+  // لوحة مسارات مالمسهاش حد ١٢ ساعة مش شيفت فيه مسار واقف: مفيش شغل خالص.
+  // بترجع وقت أحدث تحديث في اللوحة لو اللوحة كلها قديمة، وإلا صفر.
+  var BOARD_STALE_MS=12*60*60*1000;
+  function boardStale(s){
+    var lanes=projectLanes(s||{}), newest=0;
+    lanes.forEach(function(L){ var t=Number(L.updated_at)||0; if(t>newest) newest=t; });
+    if(!newest) return 0;
+    return (Date.now()-newest>=BOARD_STALE_MS)?newest:0;
+  }
   function botsWord(n){ return n===1?'بوت واحد':(n===2?'بوتين':n+' بوتات'); }
   function shortModel(m){ return String(m||'').replace('-latest','').replace('openai/',''); }
   function note(msg, ms){
@@ -475,6 +486,8 @@ export const ROOM_HTML = `<!doctype html>
   function railSum(s){
     var lanes=projectLanes(s);
     if(!lanes.length) return 'مفيش مسارات لسه';
+    var stale=boardStale(s);
+    if(stale) return 'المسارات آخر تحديث قبل '+silentFor(stale)+' · مفيش شغل';
     var work=lanes.filter(function(L){ return laneState(L)==='work'; });
     if(!work.length){
       var stl=lanes.filter(function(L){ return laneState(L)==='stall'; }).length;
@@ -500,6 +513,8 @@ export const ROOM_HTML = `<!doctype html>
 
   function renderStall(s){
     var el=$('stall'); if(!el) return;
+    // لوحة قديمة: مفيش إنذار سكوت. الإنذار بيدّعي إن فيه شغل جاري ومسار واقف، وده مش صحيح.
+    if(boardStale(s)){ el.classList.add('hidden'); el.dataset.lane=''; return; }
     // الإنذار بيظهر بس لما الغرفة فعلًا شغالة: بوت اتكلم في آخر ١٠ دقايق أو في شغل معلّق.
     var lastBot=0;
     (s.messages||[]).forEach(function(m){ if(m.kind==='bot'){ var t=Date.parse(m.created_at)||0; if(t>lastBot) lastBot=t; } });
@@ -550,6 +565,12 @@ export const ROOM_HTML = `<!doctype html>
   function strip(s){
     var lanes=s.lanes||[];
     if(!lanes.length) return '<div class="rail-empty"><span class="dash"></span><span>مفيش مسارات لسه</span><span class="dash"></span></div>';
+    // لوحة قديمة: الاسم وعمره بس. مفيش حالة ولا زر، عشان الصفحة ما تدّعيش شغل مش قايم.
+    var stale=boardStale(s);
+    if(stale) return lanes.map(function(L){
+      return '<div class="lrow idle"><span class="ld"></span><span class="ln">'+esc(L.name)+'</span>'+
+        '<span class="lw">آخر تحديث قبل '+silentFor(Number(L.updated_at)||stale)+'</span></div>';
+    }).join('');
     return lanes.map(function(L){
       var arts=(L.artifacts||[]);
       var k=laneState(L), txt=L.now||'';
@@ -710,6 +731,8 @@ export const ROOM_HTML = `<!doctype html>
   }
 
   function openLane(name, quiet){
+    // مسار في لوحة قديمة مالوش شيت: الشيت فيه أزرار تكليف وإيقاف بتدّعي شغل حي.
+    if(boardStale(st.data||{})) return;
     st.lane=name;
     var s=st.data||{}; var L=(s.lanes||[]).filter(function(x){ return x.name===name; })[0];
     if(!L) return;

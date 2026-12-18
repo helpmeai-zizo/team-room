@@ -225,6 +225,45 @@ const okJson = (obj) => ({ ok: true, status: 200, headers: { get: () => '' }, js
   h.dom.window.close();
 }
 
+// ------------------------------------------------------- C12 a board nobody touched is not a shift
+{
+  const threeDaysAgo = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const staleLanes = [
+    { name: 'الدمج', status: 'ساكت', now: '', updated_at: threeDaysAgo, stopped: 0 },
+    { name: 'الإضاءة', status: 'خلص', now: '٣ أنوار جاهزة', updated_at: threeDaysAgo, stopped: 0 },
+  ];
+  const h = boot({ handler: async () => okJson(fixture({ lanes: staleLanes })) });
+  await flush();
+  const d = h.w.document;
+  rec('C12a', 'a board older than 12h says the board is old, not that a lane is stalled',
+    'المسارات آخر تحديث قبل ٣ يوم · مفيش شغل', d.querySelector('#railSum').textContent);
+  rec('C12b', 'a fresh bot message does not raise a stall alarm on an old board', true,
+    d.querySelector('#stall').classList.contains('hidden'));
+  const rows = [...d.querySelectorAll('.lrow')];
+  rec('C12c', 'stale rows carry no status and no open action', 'idle/none',
+    rows.length ? rows[0].className.replace('lrow ', '') + '/' + (rows[0].hasAttribute('data-open') ? 'open' : 'none') : 'no rows');
+  h.dom.window.close();
+}
+
+// ------------------------------------------------------- C13 a live board still raises the alarm
+{
+  const h = boot({
+    handler: async () => okJson(fixture({
+      lanes: [
+        { name: 'الدمج', status: 'شغال', now: 'بيدمج', updated_at: Date.now() - 3 * 60 * 60 * 1000, stopped: 0 },
+        { name: 'الإضاءة', status: 'شغال', now: 'بسترندر', updated_at: Date.now(), stopped: 0 },
+      ],
+    })),
+  });
+  await flush();
+  const d = h.w.document;
+  rec('C13a', 'a live board names the working lane instead of the board age', true,
+    String(d.querySelector('#railSum').textContent).indexOf('آخر تحديث قبل') < 0);
+  rec('C13b', 'a live board still warns about a lane stalled three hours', false,
+    d.querySelector('#stall').classList.contains('hidden'));
+  h.dom.window.close();
+}
+
 const bad = out.filter((o) => !o.ok).length;
 console.log(`\n${out.length - bad}/${out.length} passed`);
 process.exit(bad ? 1 : 0);
